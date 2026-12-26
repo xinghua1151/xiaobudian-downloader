@@ -1,0 +1,5 @@
+Aria2 Next 3.1.5 Windows x86_64 sidecar
+Source: MotrixNext/Rayburst v4.1.4 (commit 182f38fee9cba06a8eeebbc3c5aeedb3110bb6b3) src-tauri/binaries/aria2-next-x86_64-pc-windows-msvc.exe
+Upstream: https://github.com/AnInsomniacy/aria2-next (release v3.1.5)
+SHA-256: d75ad2c0df54f55bfbbac368b891328e4d5cedafce2b7f78ce58663474b5b9ca
+Engine license: GPLv2-or-later. MotrixNext/Rayburst license: MIT, Copyright (c) 2025-present AnInsomniacy.

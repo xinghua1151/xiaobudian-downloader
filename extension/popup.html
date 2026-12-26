@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>小不点下载器 - 网页视频嗅探</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header class="head">
+  <img class="logo" src="icons/icon48.png" alt="">
+  <div class="head-text">
+    <h1>小不点下载器 · 嗅探</h1>
+    <p id="pageInfo" class="page-info">正在读取当前页面…</p>
+  </div>
+</header>
+
+<div class="toolbar">
+  <button id="btnRefresh" type="button">刷新列表</button>
+  <button id="btnSelectAll" type="button">全选</button>
+  <button id="btnSelectNone" type="button">全不选</button>
+  <button id="btnClear" type="button" class="ghost">清空本页</button>
+</div>
+
+<div id="status" class="status" hidden></div>
+
+<main id="list" class="list"></main>
+<p id="empty" class="empty" hidden>
+  本页还没嗅探到视频或音频。<br>
+  先在网页里点播放，让视频真正加载起来，再打开这里刷新。
+</p>
+
+<footer class="foot">
+  <button id="btnSendSelected" type="button" class="primary">发送勾选到下载器</button>
+  <span id="countInfo" class="count-info"></span>
+</footer>
+
+<details class="settings" id="settingsBox">
+  <summary>本地接口设置（地址与令牌）</summary>
+  <label class="field">
+    <span>下载器接口地址</span>
+    <input id="apiBase" type="text" placeholder="http://127.0.0.1:18777" autocomplete="off" spellcheck="false">
+  </label>
+  <label class="field">
+    <span>令牌（从下载器设置页复制粘贴到这里）</span>
+    <input id="token" type="password" placeholder="粘贴下载器设置页里的令牌" autocomplete="off" spellcheck="false">
+  </label>
+  <div class="settings-row">
+    <button id="btnSaveSettings" type="button" class="primary small">保存设置</button>
+    <span id="settingsHint" class="hint"></span>
+  </div>
+  <p class="note">令牌只保存在本机浏览器里，发送时通过请求头交给本机下载器核对，不会发到任何网站。</p>
+</details>
+
+<script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+# 构建产物与大二进制不进 git，安装包走 GitHub Release
+build/
+package/
+dist/
+vendor/
+*.zip
+*.exe
+*.dll
+*.pyd
+*.o
+*.res
+__pycache__/
+*.pyc
+error.log
+*.log
+data/
+backup*.zip
+.muse-github-snapshot-sync.json*

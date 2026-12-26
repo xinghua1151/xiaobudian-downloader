@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>小不点下载器</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;display:flex;flex-direction:column;height:100vh;font:13px "Microsoft YaHei",Segoe UI,sans-serif;background:#D9E5FB;color:#1F2A38;overflow:hidden}
+body.dark{background:#161c24;color:#dbe4ef}
+:root{--bar:#EAF0F8;--line:#A9BCD2;--accent:#4A6FA5;--sel:#CEDEEF}
+body.dark{--bar:#1f2833;--line:#35465a;--sel:#24425f}
+#menubar{flex:none;display:flex;gap:2px;background:linear-gradient(#849FE4,#6586C9 55%,#6280BC);border-bottom:1px solid #4A6396;padding:3px 8px;align-items:center;color:#fff}
+#banner{flex:none;display:flex;align-items:center;gap:16px;background:linear-gradient(#101324,#1D2538 45%,#3C475A);color:#fff;padding:5px 18px;border-bottom:1px solid #0B0F1C}
+#banner .bname{font-size:20px;font-weight:700;font-style:italic;letter-spacing:1px;text-shadow:0 2px 3px rgba(0,0,0,.6)}
+#banner .bsub{margin-left:auto;font-size:13px;color:#C7D2E4;letter-spacing:2px}
+body.dark #banner{background:linear-gradient(#0B0F16,#141B26)}body.dark #menubar{background:linear-gradient(#2A3A52,#1F2C40)}
+#menubar .logo{width:22px;height:22px;margin-right:6px}
+#menubar b{margin-right:14px;color:#fff}
+.menu{position:relative;padding:4px 10px;cursor:pointer;border-radius:4px}.menu:hover{background:rgba(255,255,255,.22)}
+.menu .drop{display:none;position:absolute;top:100%;left:0;background:#F2F6FC;color:#1F2A38;border:1px solid var(--line);min-width:190px;z-index:50;box-shadow:0 6px 18px rgba(0,0,0,.18);border-radius:6px;padding:4px}
+.menu.open .drop{display:block}.drop div{padding:6px 10px;border-radius:4px;cursor:pointer}.drop div:hover{background:var(--sel)}
+#toolbar{flex:none;display:flex;gap:4px;background:linear-gradient(#F7FAFE,#E1EAF8 60%,#DFE8F5);border-bottom:1px solid var(--line);padding:6px 8px;align-items:center}
+body.dark #toolbar{background:#1f2833}
+.tbtn{display:flex;flex-direction:column;align-items:center;gap:2px;border:1px solid transparent;background:none;color:inherit;padding:5px 10px;border-radius:6px;cursor:pointer;font:12px "Microsoft YaHei"}
+.tbtn:hover{border-color:#8FA8C4;background:linear-gradient(#FFFFFF,#CEDEEF)}.tbtn svg{width:20px;height:20px;stroke:#4A6FA5;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#search{margin-left:auto;padding:6px 12px;border:1px solid #8FA8C4;border-radius:14px;width:220px;background:#fff;color:#1F2A38;box-shadow:inset 0 1px 3px rgba(74,111,165,.25)}
+#main{display:flex;flex:1;min-height:0}
+#left{flex:none;width:210px;min-width:150px;background:linear-gradient(#EDF2FC,#DCE7F8 40%,#D3DEEF);border-right:1px solid var(--line);padding:8px 4px;overflow:auto}
+.tree div{padding:5px 8px;border-radius:5px;cursor:pointer;display:flex;justify-content:space-between}
+.tree div{border:1px solid transparent}.tree div:hover{background:rgba(255,255,255,.55)}
+.tree div.on{background:linear-gradient(#FFFFFF,#E2E9EC 55%,#CBD8E6);border-color:#8FA8C4;color:#1F2A38;border-radius:12px;box-shadow:0 1px 2px rgba(74,111,165,.35)}
+body.dark #left{background:#1F2833}body.dark .tree div.on{background:#24425F;color:#fff;border-color:#35465A}
+.tree .sub{padding-left:28px}.tree .cnt{opacity:.75;font-size:12px}
+#splitter{flex:none;width:5px;cursor:col-resize;background:transparent}
+#right{flex:1;min-width:0;min-height:0;overflow:auto;background:#fff}body.dark #right{background:#1a222d}
+table{border-collapse:collapse;width:100%;min-width:1050px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:340px}
+th{background:linear-gradient(#F6FAFF,#DBE6F8);position:sticky;top:0;cursor:pointer;user-select:none;color:#33475E;border-bottom:1px solid #A9BCD2}
+body.dark th{background:#1F2833;color:#DBE4EF}tbody tr:nth-child(even) td{background:#F4F7FC}body.dark tbody tr:nth-child(even) td{background:#1D2632}
+tr.sel td{background:#CEDEEF!important}tr:hover td{background:#EAF2FC}body.dark tr:hover td{background:#22303f}
+.prog{width:110px;height:12px;background:linear-gradient(#E6EEF8,#C9D6E8);border:1px solid #9DB2C8;border-radius:3px;position:relative;display:inline-block;vertical-align:middle}
+.prog i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(#5FBF4A,#2C9D1A 55%,#238012);border-radius:2px}
+.prog span{position:absolute;inset:0;text-align:center;font-size:10px;line-height:12px;color:#123}
+.badge{padding:1px 7px;border-radius:9px;font-size:11px;background:#DBE6F8;color:#33475E;border:1px solid #B4C6DC}
+.badge.down{background:#DDF0D5}.badge.err{background:#F8DADA}.badge.done{background:#DCE9F7}.badge.pause{background:#F7ECD2}
+#bottom{flex:none;height:200px;max-height:45vh;background:#EDF2F9;border-top:1px solid var(--line);display:flex;flex-direction:column}
+#bottomDrag{flex:none;height:5px;cursor:ns-resize;background:transparent}
+#bottomDrag:hover{background:var(--sel)}
+#bottom .bhead{flex:none;display:flex;gap:14px;padding:5px 12px;border-bottom:1px solid var(--line);align-items:center;background:linear-gradient(#F2F7FD,#E3EDF9)}
+#bottom .bbody{flex:1;display:flex;min-height:0}
+#chunks{width:38%;padding:6px 12px 8px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+#chunks .chead{flex:none;display:flex;align-items:baseline;gap:10px;padding-bottom:4px}
+#chunkInfo{margin-left:auto;text-align:right}
+#chunkWrap{flex:1;min-height:0;position:relative}
+#chunkCanvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#speedbox{width:27%;padding:8px 12px;border-right:1px solid var(--line)}
+#log{flex:1;padding:8px 12px;overflow:auto;font-size:12px;line-height:1.7}
+#statusbar{flex:none;display:flex;gap:22px;background:linear-gradient(#7E9BD8,#6582C4 55%,#637FC0);color:#fff;padding:5px 14px;font-size:12px;border-top:1px solid #4A6396;text-shadow:0 1px 1px rgba(0,0,0,.35)}
+.modal{display:none;position:fixed;inset:0;background:rgba(10,25,40,.45);z-index:100;align-items:center;justify-content:center}
+.modal.open{display:flex}.card{background:linear-gradient(#F4F6F9,#E3E6EA);color:inherit;width:640px;max-width:94vw;max-height:92vh;overflow:auto;border-radius:12px;padding:20px 22px;box-shadow:0 16px 50px rgba(0,0,0,.3)}
+.card h2{margin:0 0 14px;font-size:17px}.card label{display:block;margin:10px 0 4px;font-weight:600}
+.card input,.card textarea,.card select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:#fff;color:#123;font:inherit}
+body.dark .card input,body.dark .card textarea,body.dark .card select{background:#141b24;color:#dbe4ef}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.btn{background:linear-gradient(#ABC4E5,#7E9BD8 55%,#6582C4);color:#fff;border:1px solid #4A6396;padding:8px 20px;border-radius:5px;cursor:pointer;font:inherit;text-shadow:0 1px 1px rgba(0,0,0,.3)}
+.btn.ghost{background:linear-gradient(#FFFFFF,#E2E9EC 55%,#CBD8E6);color:#1F2A38;border:1px solid #8FA8C4;border-radius:5px}
+.btns{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+.hint{color:#6b7f93;font-size:12px;line-height:1.7}body.dark .hint{color:#93a7bc}
+#ctx{display:none;position:fixed;background:var(--bar);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.22);z-index:200;padding:4px;min-width:180px}
+#ctx div{padding:7px 12px;cursor:pointer;border-radius:5px}#ctx div:hover{background:var(--sel)}
+.empty{padding:60px;text-align:center;color:#7d93aa;line-height:2}
+#toast{position:fixed;right:18px;bottom:44px;background:#273245;color:#fff;padding:11px 16px;border-radius:9px;display:none;z-index:300;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+</style></head><body>
+<div id="menubar">
+<svg class="logo" viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="11" fill="#4A6FA5"/><path d="M24 10v18M15 20l9 9 9-9" stroke="#fff" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 37h24" stroke="#ffd34d" stroke-width="4.5" stroke-linecap="round"/></svg>
+<b>小不点下载器</b>
+<div class="menu">文件<div class="drop"><div onclick="openNew()">新建任务</div><div onclick="document.getElementById('torrentFile').click()">打开种子文件…</div><div onclick="openSettings()">设置</div></div></div>
+<div class="menu">任务<div class="drop"><div onclick="act('resume')">开始/继续选中</div><div onclick="act('pause')">暂停选中</div><div onclick="act('delete')">删除选中</div><div onclick="act('redownload')">重新下载</div></div></div>
+<div class="menu">查看<div class="drop"><div onclick="toggleTheme()">深色/浅色切换</div><div onclick="toggleBottom()">图表日志面板显隐</div><div onclick="showTasks()">下载任务</div></div></div>
+<div class="menu">工具<div class="drop"><div onclick="openSniff()">网页视频嗅探说明</div><div onclick="openHash()">哈希校验</div><div onclick="copyToken()">复制扩展令牌</div><div onclick="openSettings()">BT 连接自检…</div></div></div>
+<div class="menu">帮助<div class="drop"><div onclick="openAbout()">关于与使用说明</div></div></div>
+</div>
+<div id="banner"><span class="bname">小不点下载器</span><span class="bsub">个人下载工具 · 无广告</span></div>
+<div id="toolbar">
+<button class="tbtn" onclick="openNew()"><svg viewBox="0 0 24 24"><path d="M12 4v11M6 10l6 6 6-6M4 20h16"/></svg>新建</button>
+<button class="tbtn" onclick="openNew(true)"><svg viewBox="0 0 24 24"><path d="M8 4v9M4 9l4 4 4-4M16 8v9M12 13l4 4 4-4M3 21h18"/></svg>批量添加</button>
+<button class="tbtn" onclick="act('resume')"><svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>开始</button>
+<button class="tbtn" onclick="act('pause')"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>暂停</button>
+<button class="tbtn" onclick="act('delete')"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>删除</button>
+<button class="tbtn" onclick="openSniff()"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="M15 15l6 6M8 10h4M10 8v4"/></svg>视频嗅探</button>
+<button class="tbtn" onclick="openSettings()"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.5 5.5l2 2M16.5 16.5l2 2M18.5 5.5l-2 2M7.5 16.5l-2 2"/></svg>设置</button>
+<input id="search" placeholder="搜索任务/历史…" oninput="render()">
+</div>
+<input type="file" id="torrentFile" accept=".torrent" style="display:none">
+<div id="main">
+<div id="left"><div class="tree" id="tree"></div>
+<div class="hint" style="padding:12px 8px">拖链接或 .torrent 文件到窗口即可添加。<br>复制链接后点「新建」会自动填入。</div></div>
+<div id="splitter"></div>
+<div id="right">
+<table id="tbl"><thead><tr id="headRow"></tr></thead><tbody id="tbody"></tbody></table>
+<div id="empty" class="empty" style="display:none">这里还没有任务。<br><button class="btn" onclick="openNew()">新建下载任务</button></div>
+</div></div>
+<div id="bottom">
+<div id="bottomDrag" title="拖动调整图表/日志面板高度"></div>
+<div class="bhead"><b>图表 / 日志</b><span id="selName" class="hint">选中一个任务查看分块图与日志</span>
+<span style="margin-left:auto" class="hint">灰=未下 黄=正在下 蓝=已下</span>
+<button class="btn ghost" style="padding:3px 12px" onclick="toggleBottom()">折叠</button></div>
+<div class="bbody" id="bbody">
+<div id="chunks"><div class="chead"><b>分块图</b><span class="hint" id="chunkInfo"></span></div><div id="chunkWrap"><canvas id="chunkCanvas"></canvas></div></div>
+<div id="speedbox"><b>速度曲线</b><br><canvas id="speedCanvas" width="300" height="74"></canvas><div class="hint" id="speedInfo"></div></div>
+<div id="log"><b>连接日志</b><div id="logBody"></div></div>
+</div></div>
+<div id="statusbar"><span id="stSpeed">总速度 0 B/s</span><span id="stCount"></span><span id="stDisk"></span><span id="stSaved" style="margin-left:auto"></span></div>
+<div id="ctx"></div><div id="toast"></div>
+
+<div class="modal" id="mNew"><div class="card"><h2>新建下载任务</h2>
+<label>链接（一行一个，支持直链 / magnet 磁力 / ed2k / m3u8）</label>
+<textarea id="newUrls" rows="5" placeholder="https://example.com/file.zip&#10;magnet:?xt=urn:btih:..."></textarea>
+<div class="row"><div><label>保存目录（留空用默认+分类）</label><input id="newDir" placeholder="如 D:\下载"></div>
+<div><label>线程数</label><input id="newThreads" type="number" min="1" max="32" value="8"></div>
+<div><label>限速 KB/s（0不限）</label><input id="newLimit" type="number" min="0" value="0"></div></div>
+<label>哈希校验（可选，粘贴官方 MD5/SHA-256，下载完自动比对）</label><input id="newHash" placeholder="如 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855">
+<div class="hint">网盘分享页链接会如实提示需要直链；加密/付费视频流不下载。危险扩展名下载完会警告，不会自动运行。</div>
+<div class="btns"><button class="btn ghost" onclick="closeModal('mNew')">取消</button><button class="btn" onclick="submitNew()">开始下载</button></div></div></div>
+
+<div class="modal" id="mSettings"><div class="card"><h2>设置</h2>
+<label>默认下载目录</label><input id="setDir">
+<div class="row"><div><label>同时下载数</label><input id="setConcurrent" type="number" min="1" max="10"></div>
+<div><label>默认线程数</label><input id="setThreads" type="number" min="1" max="32"></div>
+<div><label>全局限速 KB/s（0不限）</label><input id="setLimit" type="number" min="0"></div>
+<div><label>失败重试次数</label><input id="setRetries" type="number" min="0" max="10"></div></div>
+<div class="row"><div><label>重名处理</label><select id="setRename"><option value="auto">自动改名</option><option value="overwrite">覆盖</option><option value="skip">跳过</option></select></div>
+<div><label>按分类自动分文件夹</label><select id="setCat"><option value="1">是</option><option value="0">否</option></select></div>
+<div><label>磁力做种分钟（0=不做种）</label><input id="setSeed" type="number" min="0"></div>
+<div><label>上传限速 KB/s</label><input id="setUp" type="number" min="0"></div></div>
+<div class="row"><div><label>BT 监听端口（范围起始）</label><input id="setBtPort" type="number" min="1024" max="65500"></div>
+<div><label>BT 最大连接节点</label><input id="setBtPeers" type="number" min="10" max="500"></div></div>
+<div class="hint">BT 端口改完重启软件生效。首次下磁力时 Windows 防火墙弹窗请允许 aria2c，否则连不上节点。</div>
+<label>BT 连接自检（分不清种子问题还是工具问题时点这里）</label>
+<div class="row"><button class="btn ghost" onclick="btSelfcheck()">开始自检</button></div>
+<div class="hint" id="btCheckResult" style="white-space:pre-line"></div>
+<label>浏览器扩展令牌（填到扩展弹窗里）</label><div class="row"><input id="setToken" readonly><button class="btn ghost" onclick="copyToken()">复制令牌</button></div>
+<div class="hint" id="setSaved"></div>
+<div class="btns"><button class="btn ghost" onclick="closeModal('mSettings')">关闭</button><button class="btn" onclick="saveSettings()">保存设置</button></div></div></div>
+
+<div class="modal" id="mSniff"><div class="card"><h2>网页视频嗅探</h2>
+<div class="hint" style="font-size:13px;color:inherit">
+1. 打开 Chrome/Edge 扩展管理页，开启「开发者模式」。<br>
+2. 点「加载已解压的扩展程序」，选软件文件夹里的 <b>extension</b> 文件夹。<br>
+3. 打开公开视频页，扩展图标会显示嗅探到的视频数量；点开勾选后发送到下载器。<br>
+4. 首次使用在扩展弹窗填入令牌（设置页可复制）。<br>
+m3u8 分片会合并为 .ts 文件（播放器可直接播）；加密/付费流会明确提示不可下载，不绕 DRM。
+</div><div class="btns"><button class="btn" onclick="closeModal('mSniff')">知道了</button></div></div></div>
+
+<div class="modal" id="mHash"><div class="card"><h2>哈希校验</h2>
+<label>粘贴官方 MD5 / SHA-1 / SHA-256</label><input id="hashInput">
+<div class="hint" id="hashResult">先选中一个已下载完成的任务。</div>
+<div class="btns"><button class="btn ghost" onclick="closeModal('mHash')">关闭</button><button class="btn" onclick="doHash()">开始校验</button></div></div></div>
+
+<div class="modal" id="mFiles"><div class="card"><h2>种子文件选择</h2><div id="fileList"></div>
+<div class="btns"><button class="btn ghost" onclick="closeModal('mFiles')">关闭</button><button class="btn" onclick="saveFiles()">只下载勾选文件</button></div></div></div>
+
+<div class="modal" id="mAbout"><div class="card"><h2>关于小不点下载器</h2>
+<div class="hint" style="font-size:13px;color:inherit;line-height:1.9">
+版本 1.3.0，个人自用，无广告无捆绑。界面按经典三栏下载器布局原创重写。<br>
+直链多线程断点续传；磁力/种子/ED2K 由随包 Aria2 Next 3.1.5 内核驱动（MotrixNext/Rayburst 项目，MIT；引擎 GPLv2+）；<br>
+网页视频嗅探用随包浏览器扩展。<br>
+任务与设置存在 %LOCALAPPDATA%\XiaobudianDownloader\data，覆盖升级不丢。<br>
+只下载自己有权获取的内容，不绕付费墙、会员限速与 DRM。
+</div><div class="btns"><button class="btn" onclick="closeModal('mAbout')">关闭</button></div></div></div>
+
+<script>
+const TOKEN="__XBD_TOKEN__";
+let state={tasks:[],counts:{},settings:{}}, curCat="正在下载", selected=new Set(), sortKey="created", sortDir=-1;
+const COLS=[["status","状态"],["name","文件名"],["size","大小"],["done","已完成"],["percent","百分比"],["elapsed_sec","用时"],["eta_sec","剩余"],["speed","速度"],["threads","线程/分块"],["retries","重试"],["path","保存路径"],["url_display","链接"]];
+let hiddenCols=JSON.parse(localStorage.getItem("xbdHiddenCols")||"[]");
+async function api(path,body){const r=await fetch(path,{method:body?"POST":"GET",headers:{"Content-Type":"application/json","X-XBD-Token":TOKEN},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw new Error(d.error||"出错了");return d}
+function toast(m){const t=document.getElementById("toast");t.textContent=m;t.style.display="block";setTimeout(()=>t.style.display="none",4200)}
+function fmt(n){if(!n)return"0 B";const u=["B","KB","MB","GB","TB"];let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?1:0)+" "+u[i]}
+function fmtT(s){if(s==null)return"—";s=Math.max(0,s|0);const h=s/3600|0,m=s%3600/60|0,x=s%60;return h?h+"时"+m+"分":m?m+"分"+x+"秒":x+"秒"}
+const ST={queued:["排队","pause"],downloading:["下载中","down"],waiting:["等待","pause"],paused:["已暂停","pause"],done:["已完成","done"],error:["失败","err"],deleted:["已删除",""]};
+function esc(s){return String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+async function refresh(){try{state=await api("/api/state");render()}catch(e){}}
+function visibleTasks(){let ts=state.tasks.filter(t=>{
+ if(curCat==="正在下载")return t.status!=="done"&&t.status!=="deleted";
+ if(curCat==="已下载")return t.status==="done";
+ if(curCat==="已删除")return t.status==="deleted";
+ return t.status==="done"&&t.category===curCat});
+ const q=document.getElementById("search").value.trim().toLowerCase();
+ if(q)ts=state.tasks.filter(t=>(t.name+" "+t.url_display).toLowerCase().includes(q));
+ ts.sort((a,b)=>{let x=a[sortKey],y=b[sortKey];if(typeof x==="string")return sortDir*x.localeCompare(y);return sortDir*((x||0)-(y||0))});
+ return ts}
+function render(){
+ document.body.classList.toggle("dark",state.settings.theme==="dark");
+ const cats=["正在下载","已下载","视频","音频","图片","文档","压缩包","软件","种子","其他","已删除"];
+ document.getElementById("tree").innerHTML=cats.map(c=>`<div class="${c===curCat?"on":""} ${["正在下载","已下载","已删除"].includes(c)?"":"sub"}" onclick="curCat='${c}';showTasks()"><span>${c}</span><span class="cnt">${state.counts[c]||0}</span></div>`).join("");
+ document.getElementById("headRow").innerHTML="<th><input type=checkbox onchange='toggleAll(this)'></th>"+COLS.filter(c=>!hiddenCols.includes(c[0])).map(c=>`<th onclick="sortBy('${c[0]}')" oncontextmenu="colMenu(event)">${c[1]}${sortKey===c[0]?(sortDir>0?" ▲":" ▼"):""}</th>`).join("");
+ const ts=visibleTasks();
+ document.getElementById("empty").style.display=ts.length?"none":"block";
+ 
+ document.getElementById("tbody").innerHTML=ts.map(t=>{const st=ST[t.status]||[t.status,""];
+  const cells={status:`<span class="badge ${st[1]}">${st[0]}</span>${t.danger?' <span class="badge err">危险文件</span>':""}${t.hash_ok===true?' <span class="badge done">校验通过</span>':t.hash_ok===false?' <span class="badge err">校验失败</span>':""}`,
+  name:`<span title="${esc(t.name)}">${esc(t.name)}</span>`,size:t.kind==="m3u8"&&t.status!=="done"?t.size+" 分片":fmt(t.size),
+  done:t.kind==="m3u8"&&t.status!=="done"?t.done+" 分片":fmt(t.done),
+  percent:`<span class="prog"><i style="width:${t.percent}%"></i><span>${t.percent}%</span></span>`,
+  elapsed_sec:fmtT(t.elapsed_sec),eta_sec:fmtT(t.eta_sec),speed:t.speed?fmt(t.speed)+"/s":"—",
+  threads:(t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k")?`${t.connections||0} 节点/${t.num_seeders||0} 做种`:t.threads,retries:t.retries,
+  path:`<span title="${esc(t.path)}">${esc(t.path||"—")}</span>`,url_display:`<span title="${esc(t.url_display)}">${esc(t.url_display)}</span>`};
+  return `<tr class="${selected.has(t.id)?"sel":""}" onclick="pick(event,'${t.id}')" ondblclick="dbl('${t.id}')" oncontextmenu="ctxMenu(event,'${t.id}')">
+  <td><input type="checkbox" ${selected.has(t.id)?"checked":""} onclick="event.stopPropagation();toggleSel('${t.id}',this.checked)"></td>`+
+  COLS.filter(c=>!hiddenCols.includes(c[0])).map(c=>`<td>${cells[c[0]]}</td>`).join("")+"</tr>"}).join("");
+ document.getElementById("stSpeed").textContent="总速度 "+fmt(state.total_speed)+"/s";
+ document.getElementById("stCount").textContent=`下载中 ${state.downloading} · 排队 ${state.queued}`;
+ document.getElementById("stDisk").textContent="磁盘剩余 "+fmt(state.disk_free);
+ document.getElementById("stSaved").textContent=state.settings.saved_at?"设置已保存 "+state.settings.saved_at:"";
+ renderBottom();
+}
+// ---- 分块图：画布铺满整个区域，格子自适应 ----
+// 数据模型：fracs = 每片/每段完成比例数组（0..1），doing = 正在下的下标集合
+let chunkModel={fracs:[],doing:new Set(),info:"",hover:"",placeholder:true};
+let chunkBlink=false;
+function bitfieldFracs(t){
+ const n=t.piece_count|0;if(!n)return null;
+ const hex=t.bitfield||"";const out=new Array(n).fill(0);
+ for(let i=0;i<n;i++){const byte=parseInt(hex.substr((i>>3)*2,2)||"0",16);out[i]=(byte>>(7-(i&7)))&1}
+ return out}
+function buildChunkModel(t){
+ if(!t)return{fracs:[],doing:new Set(),info:"选中任务后显示分块",hover:"",placeholder:true};
+ const downloading=t.status==="downloading";
+ if(t.status==="done"){
+   const n=(t.piece_count|0)||(t.chunks&&t.chunks.length)||(t.seg_frac&&t.seg_frac.length)||1;
+   return{fracs:new Array(n).fill(1),doing:new Set(),
+     info:((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k"))&&t.piece_count?`共 ${n} 片，已完成 ${n} 片（100%）`:"已全部完成",
+     hover:`已完成 100%`,placeholder:false}}
+ if((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k")){
+   const bf=bitfieldFracs(t);
+   if(bf){const done=bf.reduce((a,b)=>a+b,0);
+     return{fracs:bf,doing:new Set(),
+       info:`共 ${bf.length} 片，已完成 ${done} 片（${(100*done/bf.length).toFixed(1)}%）`,
+       hover:`已完成 ${(100*done/bf.length).toFixed(1)}% · ${done}/${bf.length} 片`,placeholder:false}}
+   // 元数据还没到：铺满灰格占位，不留空白
+   return{fracs:[],doing:new Set(),info:"正在获取种子分片信息…",hover:"正在获取分片信息",placeholder:true}}
+ if(t.seg_frac&&t.seg_frac.length){
+   const doing=new Set();
+   t.seg_frac.forEach((f,i)=>{if(downloading&&f<1)doing.add(i)});
+   const doneSeg=t.seg_frac.filter(f=>f>=1).length;
+   return{fracs:t.seg_frac.slice(),doing,
+     info:`共 ${t.seg_frac.length} 段，已完成 ${doneSeg} 段（${t.percent}%）`,
+     hover:`已完成 ${t.percent}%`,placeholder:false}}
+ if(t.chunks&&t.chunks.length){
+   const doing=new Set();const fracs=t.chunks.map((c,i)=>{if(c===1&&downloading)doing.add(i);return c===2?1:c===1?0.5:0});
+   const done=t.chunks.filter(c=>c===2).length;
+   return{fracs,doing,info:`共 ${t.chunks.length} 块，已完成 ${done} 块（${t.percent}%）`,
+     hover:`已完成 ${t.percent}%`,placeholder:false}}
+ return{fracs:[],doing:new Set(),info:t.status==="queued"?"排队中，开始后显示分块":"暂无分块数据",
+   hover:"",placeholder:true}}
+function drawChunks(){
+ const wrap=document.getElementById("chunkWrap"),cv=document.getElementById("chunkCanvas");
+ if(!wrap||!cv)return;
+ const W=wrap.clientWidth,H=wrap.clientHeight;if(W<10||H<10)return;
+ const dpr=window.devicePixelRatio||1;
+ if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+ const ctx=cv.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+ const gap=2,target=11;
+ const cols=Math.max(1,Math.floor((W+gap)/(target+gap)));
+ const rows=Math.max(1,Math.floor((H+gap)/(target+gap)));
+ const cw=(W-gap*(cols-1))/cols,ch=(H-gap*(rows-1))/rows;
+ const cells=cols*rows,m=chunkModel,fracs=m.fracs;
+ const dark=document.body.classList.contains("dark");
+ const cGray=dark?"#2A3646":"#EDF2F7",cGrayLine=dark?"#41546C":"#B9C9DA";
+ const cDone="#97CCEC",cDoneLine="#6FA8CF",cDoing=chunkBlink?"#FFD34D":"#FFC21C",cDoingLine="#D9A400";
+ for(let i=0;i<cells;i++){
+   let frac=0,doing=false;
+   if(fracs.length){
+     // 采样合并/细分：格子对应源区间 [a,b)，取平均完成比例铺满
+     const a=i*fracs.length/cells,b=(i+1)*fracs.length/cells;
+     let sum=0,cnt=0;
+     for(let j=Math.floor(a);j<Math.max(Math.floor(a)+1,Math.ceil(b))&&j<fracs.length;j++){
+       sum+=fracs[j];cnt++;if(m.doing.has(j))doing=true}
+     frac=cnt?sum/cnt:0;
+     // HTTP 段内细分：单段格子按段内位置判断是否已下到
+     if(fracs.length<=64&&b-a<1){const seg=Math.floor(a),pos=a-seg;
+       frac=pos<fracs[seg]?1:0;doing=m.doing.has(seg)&&Math.abs(pos-fracs[seg])<1/cells*fracs.length}
+   }
+   const x=(i%cols)*(cw+gap),y=Math.floor(i/cols)*(ch+gap);
+   let fill,line;
+   if(doing&&frac<1){fill=cDoing;line=cDoingLine}
+   else if(frac>=1){fill=cDone;line=cDoneLine}
+   else if(frac>0){fill="#C7E3F5";line=cDoneLine}
+   else{fill=cGray;line=cGrayLine}
+   ctx.fillStyle=fill;ctx.strokeStyle=line;ctx.lineWidth=1;
+   const r=Math.min(2,cw/3,ch/3);
+   ctx.beginPath();ctx.roundRect(x+.5,y+.5,cw-1,ch-1,r);ctx.fill();ctx.stroke();
+ }
+ cv.title=m.hover||"";
+}
+setInterval(()=>{if(chunkModel.doing.size){chunkBlink=!chunkBlink;drawChunks()}},600);
+if(window.ResizeObserver)new ResizeObserver(()=>drawChunks()).observe(document.getElementById("chunkWrap"));
+window.addEventListener("resize",drawChunks);
+document.getElementById("chunkCanvas").addEventListener("mousemove",e=>{
+ const cv=e.currentTarget;cv.title=chunkModel.hover||chunkModel.info||""});
+function renderBottom(){
+ const id=[...selected][0];const t=state.tasks.find(x=>x.id===id);
+ chunkModel=buildChunkModel(t);
+ document.getElementById("chunkInfo").textContent=chunkModel.info;
+ drawChunks();
+ if(!t){document.getElementById("selName").textContent="选中一个任务查看分块图与日志";
+   document.getElementById("logBody").innerHTML="";return}
+ document.getElementById("selName").textContent=t.name+(t.error?" — "+t.error:"");
+ document.getElementById("logBody").innerHTML=(t.log||[]).map(l=>`<div>${l.ts} ${esc(l.msg)}</div>`).join("");
+ const cv=document.getElementById("speedCanvas"),ctx=cv.getContext("2d");ctx.clearRect(0,0,300,74);
+ const hist=t.speed_hist||[];const max=Math.max(1024,...hist);
+ ctx.strokeStyle="#1677d2";ctx.lineWidth=2;ctx.beginPath();
+ hist.forEach((v,i)=>{const x=i/Math.max(1,hist.length-1)*292+4,y=70-v/max*62;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
+ document.getElementById("speedInfo").textContent="当前 "+(t.speed?fmt(t.speed)+"/s":"—")+"，峰值 "+fmt(max)+"/s"+
+  (((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k"))?` · 连接节点 ${t.connections||0} · 做种 ${t.num_seeders||0} · tracker ${t.tracker_count||0}`:"");
+}
+function pick(e,id){if(!e.ctrlKey&&!e.metaKey)selected.clear();selected.add(id);render()}
+function toggleSel(id,on){on?selected.add(id):selected.delete(id);render()}
+function toggleAll(cb){visibleTasks().forEach(t=>cb.checked?selected.add(t.id):selected.delete(t.id));render()}
+function sortBy(k){if(sortKey===k)sortDir*=-1;else{sortKey=k;sortDir=1}render()}
+function colMenu(e){e.preventDefault();const m=document.getElementById("ctx");
+ m.innerHTML=COLS.map(c=>`<div onclick="toggleCol('${c[0]}')">${hiddenCols.includes(c[0])?"☐":"☑"} ${c[1]}</div>`).join("");
+ m.style.display="block";m.style.left=e.clientX+"px";m.style.top=e.clientY+"px"}
+function toggleCol(k){hiddenCols=hiddenCols.includes(k)?hiddenCols.filter(x=>x!==k):[...hiddenCols,k];localStorage.setItem("xbdHiddenCols",JSON.stringify(hiddenCols));hideCtx();render()}
+function hideCtx(){document.getElementById("ctx").style.display="none"}
+document.addEventListener("click",e=>{if(!e.target.closest("#ctx"))hideCtx();if(!e.target.closest(".menu"))document.querySelectorAll(".menu").forEach(m=>m.classList.remove("open"))});
+document.querySelectorAll(".menu").forEach(m=>m.addEventListener("click",e=>{if(e.target===m||e.target.parentNode===m){document.querySelectorAll(".menu").forEach(x=>x!==m&&x.classList.remove("open"));m.classList.toggle("open")}}));
+function ctxMenu(e,id){e.preventDefault();if(!selected.has(id)){selected.clear();selected.add(id);render()}
+ const t=state.tasks.find(x=>x.id===id);const m=document.getElementById("ctx");
+ m.innerHTML=`<div onclick="act('resume')">开始/继续</div><div onclick="act('pause')">暂停</div>
+ <div onclick="openPath('${id}','file')">打开文件</div><div onclick="openPath('${id}','folder')">打开所在文件夹</div>
+ <div onclick="copyLink('${id}')">复制链接</div><div onclick="openHash()">哈希校验…</div>
+ ${t&&((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k"))?`<div onclick="openFiles('${id}')">选择要下载的文件…</div>`:""}
+ <div onclick="setLimit('${id}')">单任务限速…</div><div onclick="act('redownload')">重新下载</div>
+ <div onclick="act('delete')">${t&&t.status==="deleted"?"彻底删除":"删除（进已删除）"}</div>`;
+ m.style.display="block";m.style.left=Math.min(e.clientX,innerWidth-200)+"px";m.style.top=Math.min(e.clientY,innerHeight-320)+"px"}
+function autoPickSingle(action){
+ // 没选中时点暂停/开始：只有一个可操作任务就自动选它，免得点了没反应以为坏了
+ const want=action==="pause"?["downloading","waiting","queued"]:action==="resume"?["paused","error"]:[];
+ if(!want.length)return false;
+ const cands=state.tasks.filter(t=>want.includes(t.status));
+ if(cands.length!==1)return false;
+ selected.clear();selected.add(cands[0].id);return true}
+async function act(action){hideCtx();if(!selected.size&&!autoPickSingle(action)){toast("先选中一个任务");return}
+ if(action==="delete"){const t=state.tasks.find(x=>selected.has(x.id));
+  if(t&&t.status==="deleted"&&!confirm("彻底删除选中的任务？文件不会自动删除。"))return}
+ try{const d=await api("/api/task/action",{ids:[...selected],action});
+  if(d.errors&&d.errors.length)toast(d.errors[0]);
+  else if(action==="pause")toast("已暂停");
+  refresh()}catch(e){toast(e.message)}}
+async function dbl(id){const t=state.tasks.find(x=>x.id===id);if(t&&t.status==="done")openPath(id,"file")}
+async function openPath(id,what){hideCtx();try{await api("/api/open",{id,what})}catch(e){toast(e.message)}}
+function copyLink(id){hideCtx();const t=state.tasks.find(x=>x.id===id);navigator.clipboard.writeText(t.url_display);toast("链接已复制")}
+async function setLimit(id){hideCtx();const v=prompt("单任务限速 KB/s（0=不限）","0");if(v===null)return;
+ await api("/api/task/action",{ids:[id],action:"set_limit",kbps:+v||0});refresh()}
+function openModal(id){document.getElementById(id).classList.add("open")}
+function closeModal(id){document.getElementById(id).classList.remove("open")}
+async function openNew(batch){openModal("mNew");
+ try{const txt=await navigator.clipboard.readText();if(txt&&/(https?:|magnet:)/.test(txt)&&!document.getElementById("newUrls").value)document.getElementById("newUrls").value=txt.trim()}catch(e){}}
+async function submitNew(){const text=document.getElementById("newUrls").value.trim();if(!text){toast("先粘贴链接");return}
+ const body={text,dir:document.getElementById("newDir").value.trim(),threads:+document.getElementById("newThreads").value||8,
+  speed_limit_kbps:+document.getElementById("newLimit").value||0,hash:document.getElementById("newHash").value.trim()};
+ try{const d=await api("/api/add",body);closeModal("mNew");document.getElementById("newUrls").value="";
+  toast("已添加 "+d.created.length+" 个任务"+(d.errors.length?"；"+d.errors.join("；"):""));curCat="正在下载";refresh()}catch(e){toast(e.message)}}
+function openSettings(){const s=state.settings;
+ setDir.value=s.download_dir;setConcurrent.value=s.concurrent;setThreads.value=s.threads;setLimit.value=s.speed_limit_kbps;
+ setRetries.value=s.retries;setRename.value=s.rename_policy;setCat.value=s.auto_category?"1":"0";setSeed.value=s.seed_minutes;setUp.value=s.upload_limit_kbps;
+ setBtPort.value=s.bt_listen_port||6881;setBtPeers.value=s.bt_max_peers||100;document.getElementById('btCheckResult').textContent="";
+ setToken.value=TOKEN;setSaved.textContent=s.saved_at?"上次保存："+s.saved_at:"";openModal("mSettings")}
+async function saveSettings(){try{const d=await api("/api/settings",{download_dir:setDir.value.trim(),concurrent:+setConcurrent.value,
+ threads:+setThreads.value,speed_limit_kbps:+setLimit.value,retries:+setRetries.value,rename_policy:setRename.value,
+ auto_category:setCat.value==="1",seed_minutes:+setSeed.value,upload_limit_kbps:+setUp.value,bt_listen_port:+setBtPort.value||6881,bt_max_peers:+setBtPeers.value||100});
+ toast("设置已保存 "+d.saved_at);closeModal("mSettings");refresh()}catch(e){toast(e.message)}}
+async function btSelfcheck(){const el=document.getElementById("btCheckResult");el.textContent="自检中…";
+ try{const d=await api("/api/bt/selfcheck",{});
+  el.textContent=d.items.map(i=>(i.ok?"✓ ":"✗ ")+i.name+"："+i.detail).join("\n")+"\n"+d.summary}
+ catch(e){el.textContent="自检失败："+e.message}}
+function copyToken(){navigator.clipboard.writeText(TOKEN);toast("扩展令牌已复制，粘贴到扩展弹窗里")}
+function toggleTheme(){api("/api/settings",{theme:state.settings.theme==="dark"?"light":"dark"}).then(refresh)}
+let bottomH=200;
+function toggleBottom(){const b=document.getElementById("bbody");
+ const hidden=b.style.display==="none";b.style.display=hidden?"flex":"none";
+ document.getElementById("bottom").style.height=hidden?bottomH+"px":"39px"}
+// 底部面板拖高：夹在 120px 与窗口 45% 之间，状态栏始终贴底可见
+let dragBottom=false;
+document.getElementById("bottomDrag").addEventListener("mousedown",e=>{dragBottom=true;e.preventDefault()});
+document.addEventListener("mousemove",e=>{if(!dragBottom)return;
+ const b=document.getElementById("bbody");if(b.style.display==="none")return;
+ const maxH=Math.floor(innerHeight*0.45);
+ bottomH=Math.max(120,Math.min(maxH,innerHeight-e.clientY-28));
+ document.getElementById("bottom").style.height=bottomH+"px"});
+document.addEventListener("mouseup",()=>dragBottom=false);
+function openSniff(){openModal("mSniff")}function openAbout(){openModal("mAbout")}
+function openHash(){hideCtx();openModal("mHash")}
+async function doHash(){const id=[...selected][0];if(!id){toast("先选中任务");return}
+ try{const d=await api("/api/hash",{id,expected:hashInput.value.trim()});
+  hashResult.textContent=(d.ok?"校验通过":"校验不通过！")+" 实际哈希："+d.actual;refresh()}catch(e){hashResult.textContent=e.message}}
+let filesTask=null;
+function openFiles(id){hideCtx();filesTask=id;const t=state.tasks.find(x=>x.id===id);
+ fileList.innerHTML=(t.files&&t.files.length)?t.files.map(f=>`<label style="font-weight:400"><input type="checkbox" class="fileChk" value="${f.index}" ${f.selected?"checked":""} style="width:auto"> ${esc(f.path)}（${fmt(f.size)}）</label>`).join(""):'<div class="hint">文件列表还没获取到，等元数据下载完再打开。</div>';
+ openModal("mFiles")}
+async function saveFiles(){const files=[...document.querySelectorAll(".fileChk:checked")].map(c=>+c.value);
+ await api("/api/task/action",{ids:[filesTask],action:"select_files",files});closeModal("mFiles");toast("已保存文件选择");refresh()}
+function showTasks(){render()}
+// 拖放
+document.addEventListener("dragover",e=>e.preventDefault());
+document.addEventListener("drop",async e=>{e.preventDefault();
+ const files=[...e.dataTransfer.files].filter(f=>f.name.toLowerCase().endsWith(".torrent"));
+ for(const f of files){const buf=await f.arrayBuffer();let bin="";new Uint8Array(buf).forEach(b=>bin+=String.fromCharCode(b));
+  try{await api("/api/torrent",{name:f.name,data_b64:btoa(bin)});toast("种子已添加："+f.name)}catch(err){toast(err.message)}}
+ const txt=e.dataTransfer.getData("text/plain")||e.dataTransfer.getData("text/uri-list");
+ if(txt&&/(https?:|magnet:)/.test(txt)){try{const d=await api("/api/add",{text:txt});toast("已添加 "+d.created.length+" 个任务")}catch(err){toast(err.message)}}
+ refresh()});
+document.getElementById("torrentFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
+ const buf=await f.arrayBuffer();let bin="";new Uint8Array(buf).forEach(b=>bin+=String.fromCharCode(b));
+ try{await api("/api/torrent",{name:f.name,data_b64:btoa(bin)});toast("种子已添加");refresh()}catch(err){toast(err.message)}});
+// 左栏拖宽
+let dragging=false;document.getElementById("splitter").addEventListener("mousedown",()=>dragging=true);
+document.addEventListener("mousemove",e=>{if(dragging)document.getElementById("left").style.width=Math.max(150,Math.min(380,e.clientX))+"px"});
+document.addEventListener("mouseup",()=>dragging=false);
+refresh();setInterval(refresh,1000);
+</script></body></html>

@@ -51,13 +51,34 @@ static HBRUSH g_bgBrush = NULL, g_bannerBrush = NULL;
 static int g_silent = 0;
 static wchar_t g_logPath[MAX_PATH * 2] = L"";
 
-/* 静默模式日志：失败原因落盘，CI 与用户排障都看这个文件 */
+/* 静默模式日志：UTF-8 带 BOM，PowerShell Get-Content 与记事本都能直接读。
+ * 不用 _wfopen ccs=UTF-8：mingw/MSVCRT 下 BOM 与追加行为不稳，CI 打印曾乱码。 */
+static void log_bytes(const char *data, DWORD len) {
+    if (!g_logPath[0] || !len) return;
+    HANDLE f = CreateFileW(g_logPath, FILE_APPEND_DATA,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER sz;
+    DWORD written = 0;
+    if (GetFileSizeEx(f, &sz) && sz.QuadPart == 0) {
+        const unsigned char bom[3] = {0xEF, 0xBB, 0xBF};
+        WriteFile(f, bom, 3, &written, NULL);
+    }
+    WriteFile(f, data, len, &written, NULL);
+    CloseHandle(f);
+}
+
 static void log_line(const wchar_t *s) {
     if (!g_logPath[0]) return;
-    FILE *f = _wfopen(g_logPath, L"a,ccs=UTF-8");
-    if (!f) return;
-    fwprintf(f, L"%s\n", s);
-    fclose(f);
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
+    if (n <= 1) return;
+    char *buf = (char *)malloc(n + 2);
+    if (!buf) return;
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, buf, n, NULL, NULL);
+    buf[n - 1] = '\r'; buf[n] = '\n';
+    log_bytes(buf, (DWORD)(n + 1));
+    free(buf);
 }
 
 static void set_status(const wchar_t *s) {
@@ -290,26 +311,85 @@ static int validate_install_dir(int interactive) {
     return 1;
 }
 
-/* 跑一个解压命令，输出追加进日志；返回退出码，启动失败返回 -1 */
+/* 子进程输出转码进日志：UTF-16LE 或系统 ANSI 代码页 -> UTF-8，避免混编码乱码 */
+static void log_child_output(const wchar_t *capPath) {
+    HANDLE f = CreateFileW(capPath, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 || sz.QuadPart > 1024 * 1024) {
+        CloseHandle(f); return;
+    }
+    DWORD len = (DWORD)sz.QuadPart, got = 0;
+    char *raw = (char *)malloc(len + 2);
+    if (!raw) { CloseHandle(f); return; }
+    ReadFile(f, raw, len, &got, NULL);
+    CloseHandle(f);
+    raw[got] = 0; raw[got + 1] = 0;
+    int nul = 0;
+    for (DWORD i = 1; i < got; i += 2) if (raw[i] == 0) nul++;
+    wchar_t *wide = NULL;
+    if ((got >= 2 && (unsigned char)raw[0] == 0xFF && (unsigned char)raw[1] == 0xFE) ||
+        (got > 4 && nul > (int)(got / 4))) {
+        wide = (wchar_t *)raw;   /* UTF-16LE */
+        if ((unsigned char)raw[0] == 0xFF) wide++;
+    } else {
+        int wn = MultiByteToWideChar(CP_ACP, 0, raw, (int)got, NULL, 0);
+        if (wn > 0) {
+            wide = (wchar_t *)malloc((wn + 1) * sizeof(wchar_t));
+            if (wide) {
+                MultiByteToWideChar(CP_ACP, 0, raw, (int)got, wide, wn);
+                wide[wn] = 0;
+            }
+        }
+    }
+    if (wide && wide[0]) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+        if (n > 1) {
+            char *buf = (char *)malloc(n + 2);
+            if (buf) {
+                WideCharToMultiByte(CP_UTF8, 0, wide, -1, buf, n, NULL, NULL);
+                buf[n - 1] = '\r'; buf[n] = '\n';
+                log_bytes(buf, (DWORD)(n + 1));
+                free(buf);
+            }
+        }
+    }
+    if (wide && wide != (wchar_t *)raw && wide != (wchar_t *)raw + 1) free(wide);
+    free(raw);
+}
+
+/* 跑一个解压命令，输出转码追加进日志；返回退出码，启动失败返回 -1。
+ * 标准句柄必须可继承：CreateFile 默认不可继承时 CreateProcess 直接
+ * ERROR_INVALID_HANDLE 失败（CI smoke 静默安装 exit 3 的根因，GUI 模式
+ * 不写日志、不走此路径所以一直正常）。stdin 给可继承的 NUL，不用
+ * GUI 进程无效的 GetStdHandle。 */
 static int run_extract_cmd(wchar_t *cmd) {
+    wchar_t tmpDir[MAX_PATH], capPath[MAX_PATH * 2];
+    GetTempPathW(MAX_PATH, tmpDir);
+    _snwprintf(capPath, MAX_PATH * 2, L"%sxbd-extract-%lu.log", tmpDir, GetCurrentProcessId());
+    SECURITY_ATTRIBUTES sa;
+    ZeroMemory(&sa, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE cap = CreateFileW(capPath, GENERIC_WRITE, FILE_SHARE_READ, &sa,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             &sa, OPEN_EXISTING, 0, NULL);
     STARTUPINFOW si; PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si)); si.cb = sizeof(si);
     si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
-    HANDLE log = INVALID_HANDLE_VALUE;
-    if (g_logPath[0]) {
-        log = CreateFileW(g_logPath, FILE_APPEND_DATA,
-                          FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
-                          FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log != INVALID_HANDLE_VALUE) {
-            si.dwFlags |= STARTF_USESTDHANDLES;
-            si.hStdOutput = log;
-            si.hStdError = log;
-            si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-        }
+    int inherit = FALSE;
+    if (cap != INVALID_HANDLE_VALUE && nul != INVALID_HANDLE_VALUE) {
+        si.dwFlags |= STARTF_USESTDHANDLES;
+        si.hStdOutput = cap;
+        si.hStdError = cap;
+        si.hStdInput = nul;
+        inherit = TRUE;
     }
     ZeroMemory(&pi, sizeof(pi));
     int code = -1;
-    if (CreateProcessW(NULL, cmd, NULL, NULL, log != INVALID_HANDLE_VALUE,
+    if (CreateProcessW(NULL, cmd, NULL, NULL, inherit,
                        CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
         WaitForSingleObject(pi.hProcess, 180000);
         DWORD c = 1;
@@ -321,7 +401,10 @@ static int run_extract_cmd(wchar_t *cmd) {
         _snwprintf(msg, 512, L"解压命令启动失败，错误码 %lu", GetLastError());
         log_line(msg);
     }
-    if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
+    if (cap != INVALID_HANDLE_VALUE) CloseHandle(cap);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    log_child_output(capPath);
+    DeleteFileW(capPath);
     return code;
 }
 
@@ -344,6 +427,28 @@ static int payload_present(const wchar_t *destDir) {
     /* 中文主程序名也验：解压工具编码不对会把名字弄坏，此时走兜底重解 */
     _snwprintf(p, MAX_PATH * 2, L"%s\\小不点下载器.exe", destDir);
     return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+}
+
+/* 解压工具若把中文主程序名弄坏（编码转码），把唯一的候选 exe 改回正名 */
+static void repair_main_exe_name(const wchar_t *destDir) {
+    wchar_t want[MAX_PATH * 2], pat[MAX_PATH * 2];
+    _snwprintf(want, MAX_PATH * 2, L"%s\\小不点下载器.exe", destDir);
+    if (GetFileAttributesW(want) != INVALID_FILE_ATTRIBUTES) return;
+    _snwprintf(pat, MAX_PATH * 2, L"%s\\*.exe", destDir);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    wchar_t cand[MAX_PATH * 2] = L"";
+    int count = 0;
+    do {
+        if (_wcsicmp(fd.cFileName, L"aria2c.exe") == 0) continue;
+        if (wcsncmp(fd.cFileName, L"卸载", 2) == 0) continue;
+        _snwprintf(cand, MAX_PATH * 2, L"%s\\%s", destDir, fd.cFileName);
+        count++;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    if (count == 1 && MoveFileW(cand, want))
+        log_line(L"主程序文件名编码被解压工具弄坏，已改回正名");
 }
 
 static int extract_payload(const wchar_t *destDir) {
@@ -370,8 +475,9 @@ static int extract_payload(const wchar_t *destDir) {
     int code = run_extract_cmd(cmd);
     _snwprintf(msg, 1024, L"tar.exe 解压退出码 %d -> %s", code, destDir);
     log_line(msg);
+    repair_main_exe_name(destDir);
     if (code != 0 || !payload_present(destDir)) {
-        /* 兜底：PowerShell Expand-Archive（同样绝对路径） */
+        /* 兜底一：PowerShell Expand-Archive（同样绝对路径） */
         wchar_t zipEsc[MAX_PATH * 4], destEsc[MAX_PATH * 4];
         ps_escape(zipPath, zipEsc, MAX_PATH * 4);
         ps_escape(destDir, destEsc, MAX_PATH * 4);
@@ -382,6 +488,25 @@ static int extract_payload(const wchar_t *destDir) {
         code = run_extract_cmd(cmd);
         _snwprintf(msg, 1024, L"Expand-Archive 兜底退出码 %d", code);
         log_line(msg);
+        repair_main_exe_name(destDir);
+    }
+    if (!payload_present(destDir)) {
+        /* 兜底二：.NET ZipFile 显式 UTF-8 解压（不依赖系统代码页） */
+        wchar_t zipEsc[MAX_PATH * 4], destEsc[MAX_PATH * 4];
+        ps_escape(zipPath, zipEsc, MAX_PATH * 4);
+        ps_escape(destDir, destEsc, MAX_PATH * 4);
+        _snwprintf(cmd, MAX_PATH * 6,
+            L"\"%s\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -ExecutionPolicy Bypass "
+            L"-Command \"Add-Type -AssemblyName System.IO.Compression.FileSystem; "
+            L"$s=Join-Path $env:TEMP ('xbd-stage-'+[guid]::NewGuid().ToString('N')); "
+            L"[IO.Compression.ZipFile]::ExtractToDirectory('%s',$s,[Text.Encoding]::UTF8); "
+            L"Copy-Item (Join-Path $s '*') '%s' -Recurse -Force; "
+            L"Remove-Item $s -Recurse -Force\"",
+            sysDir, zipEsc, destEsc);
+        code = run_extract_cmd(cmd);
+        _snwprintf(msg, 1024, L".NET ZipFile UTF-8 兜底退出码 %d", code);
+        log_line(msg);
+        repair_main_exe_name(destDir);
     }
     DeleteFileW(zipPath);
     if (!payload_present(destDir)) {

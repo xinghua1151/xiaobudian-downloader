@@ -38,6 +38,12 @@ check("解压兜底Expand-Archive绝对路径",
 check("解压后验关键文件含中文主程序", "payload_present" in src and r"\\小不点下载器.exe" in src)
 check("静默日志落TEMP", "xiaobudian-installer.log" in src and "log_line" in src)
 check("静默退出码区分校验/解压", "return 2;" in src and "? 0 : 3;" in src)
+check("子进程标准句柄可继承(CI exit3根因)", "bInheritHandle = TRUE" in src and 'L"NUL"' in src
+      and "GetStdHandle(STD_INPUT_HANDLE)" not in src)
+check("日志UTF-8带BOM", "0xEF, 0xBB, 0xBF" in src and "WideCharToMultiByte(CP_UTF8" in src and '_wfopen(g_logPath' not in src)
+check("子进程输出转码进日志", "log_child_output" in src and "CP_ACP" in src)
+check("解压兜底.NET ZipFile显式UTF8", "ExtractToDirectory" in src and "[Text.Encoding]::UTF8" in src)
+check("中文主程序名弄坏可修复", "repair_main_exe_name" in src)
 
 hdr_path = os.path.join(ROOT, "build/installer_files.h")
 check("清单头文件已生成", os.path.exists(hdr_path))

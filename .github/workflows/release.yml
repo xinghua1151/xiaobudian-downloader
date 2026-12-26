@@ -56,7 +56,7 @@ jobs:
           cp dist/xiaobudian-downloader-windows.zip ~/workspace/your_files/
           ln -sf "$(command -v x86_64-w64-mingw32-objdump)" \
             ~/workspace/tools/llvm-mingw/bin/x86_64-w64-mingw32-objdump
-          for t in test_aria2_next test_bt test_chunks test_deleted test_installer test_open_ui test_pause test_all test_round3; do
+          for t in test_aria2_next test_bt test_chunks test_deleted test_installer test_open_ui test_pause test_video test_all test_round3; do
             echo "== $t =="
             python3 "tests/$t.py" 2>&1 | tee "/tmp/$t.log"
             if grep -qE "^FAIL[ :]|FAILURES [1-9]" "/tmp/$t.log"; then
@@ -86,7 +86,7 @@ jobs:
           if (-not $installer) { throw "installer missing" }
           $dir = "$env:RUNNER_TEMP\XBDTest"
           $p = Start-Process $installer.FullName -ArgumentList "/S", "/D=$dir" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "silent install exit $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) { Get-Content "$env:TEMP\xiaobudian-installer.log" -ErrorAction SilentlyContinue; throw "silent install exit $($p.ExitCode)" }
           foreach ($f in @("aria2c.exe", "app.py", "ui.html", "python312.dll", "extension\manifest.json", "extension\icons\icon128.png")) {
             if (-not (Test-Path "$dir\$f")) { throw "missing $f" }
           }

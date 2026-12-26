@@ -5,7 +5,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ZIP = os.environ.get("XBD_ZIP", os.path.join(os.path.dirname(__file__), "..", "dist", "xiaobudian-downloader-windows.zip"))
+ZIP = os.path.expanduser("~/workspace/your_files/xiaobudian-downloader-windows.zip")
 results = []
 def check(name, ok, detail=""):
     results.append((name, ok))
@@ -31,7 +31,7 @@ inst = open(os.path.join(tmp, "小不点下载器-安装版.exe"), "rb").read()
 check("安装器是PE且体积>10MB", inst[:2] == b"MZ" and len(inst) > 10 * 1024 * 1024, f"{len(inst)} bytes")
 check("安装器内嵌载荷zip", b"PK\x03\x04" in inst and "app.py".encode() in inst and "aria2c.exe".encode() in inst)
 # PE 依赖核对
-objdump = os.environ.get("OBJDUMP", "x86_64-w64-mingw32-objdump")
+objdump = os.path.expanduser("~/workspace/tools/llvm-mingw/bin/x86_64-w64-mingw32-objdump")
 for exe in ["小不点下载器-安装版.exe", os.path.join("小不点下载器-绿色版", "小不点下载器.exe")]:
     out = subprocess.run([objdump, "-p", os.path.join(tmp, exe)], capture_output=True, text=True).stdout
     dlls = sorted(set(re.findall(r"DLL Name: (\S+)", out)))

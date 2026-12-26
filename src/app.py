@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""小不点个人下载器 v1.3.0 — Windows 版（MotrixNext/Aria2 Next 内核）
+"""小不点个人下载器 v1.3.1 — Windows 版（MotrixNext/Aria2 Next 内核）
 原生 exe 启动器内嵌 Python 运行时运行本文件；界面为本地三栏经典布局（仿网际快车结构、原创实现）。
 只下载用户有权获取的内容；不绕 DRM/付费墙/会员限速。
 数据目录：%LOCALAPPDATA%\\XiaobudianDownloader\\data（安装版/绿色版共用，覆盖升级不丢）；
@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP_NAME = "小不点下载器"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 ENGINE_NAME = "Aria2 Next 3.1.5（MotrixNext/Rayburst 内核）"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 IS_WIN = os.name == "nt"
@@ -29,7 +29,7 @@ DATA_DIR = default_data_dir()
 PARTS_DIR = os.path.join(DATA_DIR, "parts")
 os.makedirs(PARTS_DIR, exist_ok=True)
 PORT_PREF = int(os.environ.get("XBD_PORT", "18777"))
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) XiaobudianDownloader/1.3.0"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) XiaobudianDownloader/1.3.1"
 
 CATEGORIES = ["视频", "音频", "图片", "文档", "压缩包", "软件", "种子", "其他"]
 EXT_CAT = {}
@@ -126,7 +126,11 @@ class Store:
             self.settings["download_dir"] = os.environ["XBD_DOWNLOAD_DIR"]
         self.tasks = load_json(self.tasks_path, [])
         for t in self.tasks:
-            if t.get("pause_requested") or t.get("status") == "paused":
+            if t.get("status") == "deleted" or t.get("delete_requested"):
+                # 已删除优先于暂停：重启不复活、不恢复读数（v1.3.1）
+                t["status"] = "deleted"; t["delete_requested"] = True; t["pause_requested"] = False
+                t["upload_speed"] = 0; t["connections"] = 0; t["num_seeders"] = 0
+            elif t.get("pause_requested") or t.get("status") == "paused":
                 # 用户手动暂停过的任务重启后保持暂停，不自动恢复
                 t["pause_requested"] = True
                 t["status"] = "paused"
@@ -369,8 +373,8 @@ class Aria2:
                     f"--dht-entry-point6={DHT_ENTRY}",
                     f"--bt-max-peers={max(10, int(STORE.settings.get('bt_max_peers', 100) or 100))}",
                     "--bt-tracker-connect-timeout=15", "--bt-tracker-timeout=30",
-                    "--bt-request-peer-speed-limit=0", "--bt-peer-id-prefix=-XBD1300-",
-                    "--user-agent=XiaobudianDownloader/1.3.0 aria2-next/3.1.5",
+                    "--bt-request-peer-speed-limit=0", "--bt-peer-id-prefix=-XBD1310-",
+                    "--user-agent=XiaobudianDownloader/1.3.1 aria2-next/3.1.5",
                     "--quiet=true"]
             kw = {}
             if IS_WIN:
@@ -427,6 +431,22 @@ def aria_pause(gid):
     except Exception:
         return ARIA.call("aria2.pause", [gid])
 
+def aria_remove(gid):
+    """删除引擎任务：forceRemove 立即停（不联系 tracker），失败回退 remove。"""
+    try:
+        return ARIA.call("aria2.forceRemove", [gid])
+    except Exception:
+        return ARIA.call("aria2.remove", [gid])
+
+def task_deleted(t):
+    return t.get("status") == "deleted" or bool(t.get("delete_requested"))
+
+def freeze_deleted(t):
+    """已删除只保留静态历史：速度/节点清零，用时冻结在删除时刻。"""
+    t["status"] = "deleted"; t["delete_requested"] = True; t["pause_requested"] = False
+    t["deleted_at"] = t.get("deleted_at") or now()
+    t["speed"] = 0; t["upload_speed"] = 0; t["connections"] = 0; t["num_seeders"] = 0
+
 # ---------- 下载引擎 ----------
 class Engine:
     def __init__(self):
@@ -438,7 +458,7 @@ class Engine:
         while not self.stop_flag:
             try:
                 with STORE.lock:
-                    active = sum(1 for t in STORE.tasks if t["status"] in ("downloading", "waiting"))
+                    active = sum(1 for t in STORE.tasks if t["status"] in ("downloading", "waiting") and not task_deleted(t))
                     limit = max(1, int(STORE.settings.get("concurrent", 3)))
                     for t in STORE.tasks:
                         if active >= limit:
@@ -462,6 +482,16 @@ class Engine:
 
     def sync_aria(self):
         for t in list(STORE.tasks):
+            if task_deleted(t):
+                # 已删除不读数：只清零并重试停引擎，绝不 tellStatus 写回进度/速度
+                freeze_deleted(t)
+                if t.get("aria_gid") and now() - float(t.get("delete_retry_at") or 0) >= 2:
+                    t["delete_retry_at"] = now()
+                    try:
+                        aria_remove(t["aria_gid"]); t["aria_gid"] = ""
+                    except Exception:
+                        pass
+                continue
             if t.get("kind") in ("magnet", "torrent", "ed2k") and t.get("aria_gid") and t["status"] in ("downloading", "waiting", "paused"):
                 try:
                     st = ARIA.call("aria2.tellStatus", [t["aria_gid"]])
@@ -545,7 +575,7 @@ class Engine:
             task_log(t, bt_zero_peer_hint(t))
         if t.get("kind") == "magnet" and not has_meta and elapsed >= BT_METADATA_TIMEOUT:
             try:
-                ARIA.call("aria2.remove", [t["aria_gid"]])
+                aria_remove(t["aria_gid"])
             except Exception:
                 pass
             t["status"] = "error"; t["speed"] = 0
@@ -568,14 +598,21 @@ class Engine:
                 raise RuntimeError(f"这是{t.get('netdisk_label','网盘')}的分享页链接，不是直链。请在网盘里生成直链/用官方客户端下载后把直链粘贴进来；本软件不破解会员与提取码。")
             else:
                 self.run_http(t, pause_ev)
-            if (pause_ev.is_set() or t.get("pause_requested")) and t["status"] in ("downloading", "waiting"):
+            if task_deleted(t):
+                freeze_deleted(t)
+            elif (pause_ev.is_set() or t.get("pause_requested")) and t["status"] in ("downloading", "waiting"):
                 t["status"] = "paused"; t["speed"] = 0
                 task_log(t, "已暂停，进度已保存，可继续")
         except InterruptedError:
-            t["status"] = "paused"; t["speed"] = 0
-            task_log(t, "已暂停，进度已保存，可继续")
+            if task_deleted(t):
+                freeze_deleted(t)  # 删除借用暂停事件停线程，收尾不许改回已暂停
+            else:
+                t["status"] = "paused"; t["speed"] = 0
+                task_log(t, "已暂停，进度已保存，可继续")
         except Exception as e:
-            if pause_ev.is_set() or t.get("pause_requested"):
+            if task_deleted(t):
+                freeze_deleted(t)
+            elif pause_ev.is_set() or t.get("pause_requested") or task_deleted(t):
                 t["status"] = "paused"; t["speed"] = 0
             else:
                 t["status"] = "error"; t["speed"] = 0; t["error"] = str(e)[:300]
@@ -650,7 +687,7 @@ class Engine:
                 task_log(t, f"出错（{str(e)[:120]}），{wait} 秒后第 {attempt} 次重试")
                 STORE.save_tasks()
                 for _ in range(wait * 2):
-                    if pause_ev.is_set():
+                    if pause_ev.is_set() or task_deleted(t):
                         raise InterruptedError()
                     time.sleep(0.5)
 
@@ -707,12 +744,12 @@ class Engine:
                     raise RuntimeError("服务器拒绝分段请求")
                 with open(part, "ab") as f:
                     while True:
-                        if pause_ev.is_set() or t.get("pause_requested"):
+                        if pause_ev.is_set() or t.get("pause_requested") or task_deleted(t):
                             raise InterruptedError()
                         chunk = resp.read(64 * 1024)
                         if not chunk:
                             break
-                        if pause_ev.is_set() or t.get("pause_requested"):
+                        if pause_ev.is_set() or t.get("pause_requested") or task_deleted(t):
                             raise InterruptedError()  # 这块不落盘，续传时按 part 大小重拉
                         LIMITER.throttle(len(chunk), t.get("speed_limit_kbps") or STORE.settings.get("speed_limit_kbps", 0))
                         f.write(chunk)
@@ -726,6 +763,8 @@ class Engine:
             def progress():
                 last_done, last_t = 0, now()
                 while not done_flag.is_set():
+                    if task_deleted(t):
+                        freeze_deleted(t); break
                     total = 0
                     for i in range(threads):
                         p = os.path.join(part_dir, f"seg{i}.part")
@@ -736,7 +775,7 @@ class Engine:
                     t["done"] = total
                     dt = now() - last_t
                     if dt >= 0.8:
-                        t["speed"] = 0 if t.get("pause_requested") else int(max(0, total - last_done) / dt)
+                        t["speed"] = 0 if (t.get("pause_requested") or task_deleted(t)) else int(max(0, total - last_done) / dt)
                         t["speed_hist"] = (t.get("speed_hist") or [])[-59:] + [t["speed"]]
                         last_done, last_t = total, now()
                         STORE.save_tasks()
@@ -793,13 +832,13 @@ class Engine:
             with open(part, "ab" if have else "wb") as f:
                 done_bytes = have
                 while True:
-                    if pause_ev.is_set() or t.get("pause_requested"):
+                    if pause_ev.is_set() or t.get("pause_requested") or task_deleted(t):
                         t["done"] = done_bytes
                         raise InterruptedError()
                     chunk = resp.read(64 * 1024)
                     if not chunk:
                         break
-                    if pause_ev.is_set() or t.get("pause_requested"):
+                    if pause_ev.is_set() or t.get("pause_requested") or task_deleted(t):
                         t["done"] = done_bytes
                         raise InterruptedError()  # 这块不落盘，续传时按 part 大小重拉
                     LIMITER.throttle(len(chunk), t.get("speed_limit_kbps") or STORE.settings.get("speed_limit_kbps", 0))
@@ -809,7 +848,7 @@ class Engine:
                     t["seg_frac"] = [min(1.0, done_bytes / size) if size else 0.0]
                     dt = now() - last_t
                     if dt >= 0.8:
-                        t["speed"] = int(max(0, done_bytes - last_done) / dt)
+                        t["speed"] = 0 if task_deleted(t) else int(max(0, done_bytes - last_done) / dt)
                         t["speed_hist"] = (t.get("speed_hist") or [])[-59:] + [t["speed"]]
                         last_done, last_t = done_bytes, now()
                         STORE.save_tasks()
@@ -825,9 +864,12 @@ class Engine:
         t["done"] = os.path.getsize(t["path"]) if os.path.exists(t["path"]) else size
         t["size"] = t["size"] or t["done"]
         t["speed"] = 0; t["finished"] = now(); t["error"] = ""
+        if task_deleted(t):
+            freeze_deleted(t); return
         task_log(t, f"下载完成：{t['path']}")
         self.after_done(t)
-        t["status"] = "done"
+        if not task_deleted(t):
+            t["status"] = "done"
 
     def after_done(self, t):
         ext = t["name"].rpartition(".")[2].lower()
@@ -919,7 +961,7 @@ class Engine:
             if os.path.exists(p) and os.path.getsize(p) > 0:
                 done_count[0] += 1
                 return
-            if pause_ev.is_set():
+            if pause_ev.is_set() or task_deleted(t):
                 raise InterruptedError()
             last_err = None
             for _ in range(3):
@@ -938,12 +980,14 @@ class Engine:
             futs = [ex.submit(dl_seg, i, u) for i, u in enumerate(segs)]
             for fu in futs:
                 fu.result()
+                if task_deleted(t):
+                    freeze_deleted(t); continue
                 t["done"] = done_count[0]
                 t["size"] = len(segs)
                 frac = done_count[0] / len(segs)
                 t["chunks"] = [2 if (i + 1) / len(t["chunks"]) <= frac else 0 for i in range(len(t["chunks"]))]
                 STORE.save_tasks()
-        if pause_ev.is_set():
+        if pause_ev.is_set() or task_deleted(t):
             raise InterruptedError()
         dest = self.resolve_rename(t, self.final_path(t))
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -955,9 +999,12 @@ class Engine:
         t["path"] = dest
         t["size"] = t["done"] = os.path.getsize(dest)
         t["speed"] = 0; t["finished"] = now()
+        if task_deleted(t):
+            freeze_deleted(t); return
         task_log(t, f"合并完成：{dest}")
         self.after_done(t)
-        t["status"] = "done"
+        if not task_deleted(t):
+            t["status"] = "done"
 
     def run_mpd(self, t, pause_ev):
         text, final = self.fetch_text(t["url"], t.get("headers"))
@@ -972,7 +1019,7 @@ class Engine:
             t["name"] = sanitize_filename(re.sub(r"\.mpd$", "", t["name"], flags=re.I) + ".ts")
         part_dir = os.path.join(PARTS_DIR, t["id"]); os.makedirs(part_dir, exist_ok=True)
         for i, u in enumerate(segs):
-            if pause_ev.is_set():
+            if pause_ev.is_set() or task_deleted(t):
                 raise InterruptedError()
             p = os.path.join(part_dir, f"{i:06d}.ts")
             if not os.path.exists(p):
@@ -988,12 +1035,17 @@ class Engine:
         shutil.rmtree(part_dir, ignore_errors=True)
         t["path"] = dest; t["size"] = t["done"] = os.path.getsize(dest)
         t["finished"] = now()
+        if task_deleted(t):
+            freeze_deleted(t); return
         task_log(t, f"合并完成：{dest}")
         self.after_done(t)
-        t["status"] = "done"
+        if not task_deleted(t):
+            t["status"] = "done"
 
     # ----- aria2 -----
     def run_aria(self, t):
+        if task_deleted(t):
+            freeze_deleted(t); return
         if not ARIA.ensure():
             raise RuntimeError("Aria2 Next 组件未找到，磁力/种子/ED2K 下载不可用（请确认 aria2c.exe 与主程序在同一文件夹）")
         dest_dir = t.get("dir") or os.path.join(STORE.settings["download_dir"], "种子")
@@ -1015,6 +1067,12 @@ class Engine:
                 raise RuntimeError("种子文件内容丢失，请重新添加 .torrent 文件")
             gid = ARIA.call("aria2.addTorrent", [data, [], opts])
         t["aria_gid"] = gid
+        if task_deleted(t):
+            try:
+                aria_remove(gid); t["aria_gid"] = ""
+            except Exception as e:
+                task_log(t, f"删除失败：引擎任务没停下来（{str(e)[:120]}），稍后会自动重试")
+            freeze_deleted(t); return
         if t.get("pause_requested"):
             try:
                 aria_pause(gid)
@@ -1035,7 +1093,7 @@ class Engine:
             task_log(t, "已交给 Aria2 Next 下载（磁力/种子），正在获取文件列表…")
         STORE.save_tasks(immediate=True)
         # 本线程只负责启动，后续状态由 scheduler 同步；但要占一个并发位直到完成/暂停
-        while t["status"] in ("downloading", "waiting") and not t.get("pause_requested"):
+        while t["status"] in ("downloading", "waiting") and not t.get("pause_requested") and not task_deleted(t):
             time.sleep(1)
 
 ENGINE = Engine()
@@ -1069,7 +1127,7 @@ def new_task(url, opts=None):
         "speed_limit_kbps": int(opts.get("speed_limit_kbps") or 0),
         "headers": opts.get("headers") or {}, "netdisk_label": label,
         "variant_index": opts.get("variant_index"),
-        "selected_files": opts.get("selected_files"), "aria_gid": "", "connections": 0, "num_seeders": 0, "tracker_count": 0, "torrent_b64": opts.get("torrent_b64", ""), "pause_requested": False,
+        "selected_files": opts.get("selected_files"), "aria_gid": "", "connections": 0, "num_seeders": 0, "tracker_count": 0, "torrent_b64": opts.get("torrent_b64", ""), "pause_requested": False, "delete_requested": False, "deleted_at": None,
         "source": opts.get("source", ""), "page_title": opts.get("page_title", ""),
     }
     if kind == "netdisk_share":
@@ -1087,11 +1145,18 @@ def public_task(t):
     out = {k: v for k, v in t.items() if k not in ("torrent_b64", "headers")}
     out["url_display"] = redact(t.get("url", ""))
     out["percent"] = round(100.0 * t["done"] / t["size"], 1) if t.get("size") else (100.0 if t["status"] == "done" else 0)
-    if t.get("speed") and t.get("size") and t["size"] > t["done"]:
-        out["eta_sec"] = int((t["size"] - t["done"]) / t["speed"])
+    if task_deleted(t):
+        # 已删除栏只静态显示：不读速度/节点/剩余，用时冻结在删除时刻
+        out["status"] = "deleted"; out["speed"] = 0; out["upload_speed"] = 0
+        out["connections"] = 0; out["num_seeders"] = 0; out["eta_sec"] = None
+        end = t.get("deleted_at") or t.get("finished") or t.get("created") or now()
     else:
-        out["eta_sec"] = None
-    out["elapsed_sec"] = int((t.get("finished") or now()) - t["created"]) if t.get("created") else 0
+        if t.get("speed") and t.get("size") and t["size"] > t["done"]:
+            out["eta_sec"] = int((t["size"] - t["done"]) / t["speed"])
+        else:
+            out["eta_sec"] = None
+        end = t.get("finished") or now()
+    out["elapsed_sec"] = int(end - t["created"]) if t.get("created") else 0
     return out
 
 
@@ -1349,7 +1414,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         task_log(t, "已暂停")
             elif action == "resume":
-                t["pause_requested"] = False
+                t["pause_requested"] = False; t["delete_requested"] = False; t["deleted_at"] = None
                 if t.get("aria_gid") and t["status"] == "paused":
                     try:
                         ARIA.call("aria2.unpause", [t["aria_gid"]])
@@ -1362,27 +1427,37 @@ class Handler(BaseHTTPRequestHandler):
                     t["status"] = "queued"; t["error"] = ""
                     task_log(t, "继续下载（断点续传）")
             elif action == "delete":
+                was_deleted = task_deleted(t)
+                # 先落已删除并清读数，再停线程/引擎；收尾与同步都尊重删除标志
+                freeze_deleted(t)
                 with ENGINE.lock:
                     ev = ENGINE.running.get(tid)
                 if ev:
                     ev.set()
                 if t.get("aria_gid"):
-                    try: ARIA.call("aria2.remove", [t["aria_gid"]])
-                    except Exception: pass
-                if t["status"] == "deleted":
-                    # 真删
-                    if body.get("delete_file") and t.get("path") and os.path.isfile(t["path"]):
-                        try: os.remove(t["path"])
-                        except Exception: pass
-                    shutil.rmtree(os.path.join(PARTS_DIR, tid), ignore_errors=True)
-                    STORE.tasks = [x for x in STORE.tasks if x["id"] != tid]
+                    try:
+                        aria_remove(t["aria_gid"]); t["aria_gid"] = ""
+                    except Exception as e:
+                        msg = f"删除失败：引擎任务没停下来（{str(e)[:120]}），已移到「已删除」且不再读数，稍后会自动重试；还不行就重启软件后再彻底删除"
+                        task_log(t, msg); errors.append(msg)
+                if was_deleted:
+                    # 真删：引擎没停时保留记录重试，不假装清掉
+                    if t.get("aria_gid"):
+                        pass
+                    else:
+                        if body.get("delete_file") and t.get("path") and os.path.isfile(t["path"]):
+                            try:
+                                os.remove(t["path"])
+                            except Exception as e:
+                                msg = f"删除文件失败：{str(e)[:120]}，记录已清除，请手动删除文件"
+                                errors.append(msg)
+                        shutil.rmtree(os.path.join(PARTS_DIR, tid), ignore_errors=True)
+                        STORE.tasks = [x for x in STORE.tasks if x["id"] != tid]
                 else:
-                    t["pause_requested"] = False
-                    t["status"] = "deleted"; t["speed"] = 0
-                    task_log(t, "已移到「已删除」，在那里再删一次才真删")
+                    task_log(t, "已移到「已删除」，已停止下载且不再读数；在那里再删一次才真删")
             elif action == "redownload":
                 shutil.rmtree(os.path.join(PARTS_DIR, tid), ignore_errors=True)
-                t["done"] = 0; t["chunks"] = []; t["seg_frac"] = []; t["piece_count"] = 0; t["bitfield"] = ""; t["aria_gid"] = ""; t["pause_requested"] = False; t["status"] = "queued"; t["error"] = ""
+                t["done"] = 0; t["chunks"] = []; t["seg_frac"] = []; t["piece_count"] = 0; t["bitfield"] = ""; t["aria_gid"] = ""; t["pause_requested"] = False; t["delete_requested"] = False; t["deleted_at"] = None; t["status"] = "queued"; t["error"] = ""
                 task_log(t, "重新下载（已清断点）")
             elif action == "select_files":
                 t["selected_files"] = body.get("files") or []

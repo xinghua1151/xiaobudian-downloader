@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v1.3.0 暂停专项：BT mock 多轮同步不回跳、暂停失败报错、HTTP 真下载暂停/重启/续传。"""
+"""v1.3.1 暂停专项：BT mock 多轮同步不回跳、暂停失败报错、HTTP 真下载暂停/重启/续传。"""
 import hashlib, importlib.util, json, os, random, re, subprocess, sys, tempfile, threading, time
 import urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,7 +13,7 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + (f" | {detail}" if detail else ""), flush=True)
     if not ok: fails.append(name)
 
-check("版本1.3.0", app.VERSION == "1.3.0", app.VERSION)
+check("版本1.3.1", app.VERSION == "1.3.1", app.VERSION)
 
 def make_handler():
     h = object.__new__(app.Handler)
@@ -82,7 +82,7 @@ app.ARIA = real
 # ---- UI：没选中时工具栏暂停自动选唯一下载中任务（静态检查）----
 ui = open(os.path.join(ROOT, "src", "ui.html"), encoding="utf-8").read()
 check("界面暂停自动选唯一任务", "autoPickSingle" in ui)
-check("界面版本1.3.0", "1.3.0" in ui)
+check("界面版本1.3.1", "1.3.1" in ui)
 
 # ---- HTTP 真下载：暂停后字节不增长、重启保持暂停、续传哈希正确 ----
 random.seed(7)

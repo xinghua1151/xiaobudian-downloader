@@ -20,7 +20,7 @@
 #include <wchar.h>
 
 #define APP_NAME L"小不点下载器"
-#define APP_VERSION L"1.3.0"
+#define APP_VERSION L"1.3.1"
 #define IDR_PAYLOAD 101
 #ifndef PAYLOAD_EXTRACTED_BYTES
 #define PAYLOAD_EXTRACTED_BYTES (40ULL * 1024 * 1024)
@@ -607,7 +607,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmdline, int show) {
                              0, 0, DEFAULT_QUALITY, 0, L"Microsoft YaHei");
     HFONT fontTitle = CreateFontW(-20, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET,
                                   0, 0, DEFAULT_QUALITY, 0, L"Microsoft YaHei");
-    HWND banner = CreateWindowExW(0, L"STATIC", L"  小不点个人下载器 1.3.0",
+    HWND banner = CreateWindowExW(0, L"STATIC", L"  小不点个人下载器 1.3.1",
         WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 0, 580, 44, hwnd, (HMENU)100, hi, NULL);
     HWND t1 = CreateWindowExW(0, L"STATIC",
         L"全中文、无广告、无捆绑。默认装到当前用户目录（免管理员），"

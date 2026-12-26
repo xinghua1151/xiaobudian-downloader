@@ -179,7 +179,7 @@ expect = b"".join(SEG)
 ok = t and t["status"] == "done" and t["path"].endswith(".ts") and open(t["path"], "rb").read() == expect
 check("m3u8选最高清晰度合并.ts正确", bool(ok), t["path"] if t else "")
 # Emby 已取消（1.0.3）：路由不存在、状态无 emby 字段、界面无入口
-for _p, _b in [("/api/emby/login", {"server": BASE, "username": "user", "password": "secret"}),
+for _p, _b in [("/api/emby/login", {"server": BASE, "username": "wang", "password": "secret"}),
                ("/api/emby/download", {"item_id": "m1"}), ("/api/emby/refresh", {}),
                ("/api/emby/check", {"title": "x"})]:
     code, d = api(_p, _b)

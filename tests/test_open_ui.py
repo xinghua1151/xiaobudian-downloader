@@ -58,7 +58,7 @@ check("无浏览器时人话报错不静默打开", ok is False and not opened a
 
 src = open(os.path.join(ROOT, "src", "app.py"), encoding="utf-8").read()
 check("app.py无startfile(url)回退", "startfile(url)" not in src)
-check("版本1.3.0", app.VERSION == "1.3.0")
+check("版本1.3.1", app.VERSION == "1.3.1")
 launcher = open(os.path.join(ROOT, "launcher", "main.c"), encoding="utf-8").read()
 check("启动器无ShellExecute开网址", 'ShellExecuteW(NULL, L"open", url' not in launcher)
 for needle in ("App Paths", "--disable-extensions", "ui-profile-v2", "CreateProcessW"):

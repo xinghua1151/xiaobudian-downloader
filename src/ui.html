@@ -158,7 +158,7 @@ m3u8 分片会合并为 .ts 文件（播放器可直接播）；加密/付费流
 
 <div class="modal" id="mAbout"><div class="card"><h2>关于小不点下载器</h2>
 <div class="hint" style="font-size:13px;color:inherit;line-height:1.9">
-版本 1.3.0，个人自用，无广告无捆绑。界面按经典三栏下载器布局原创重写。<br>
+版本 1.3.1，个人自用，无广告无捆绑。界面按经典三栏下载器布局原创重写。<br>
 直链多线程断点续传；磁力/种子/ED2K 由随包 Aria2 Next 3.1.5 内核驱动（MotrixNext/Rayburst 项目，MIT；引擎 GPLv2+）；<br>
 网页视频嗅探用随包浏览器扩展。<br>
 任务与设置存在 %LOCALAPPDATA%\XiaobudianDownloader\data，覆盖升级不丢。<br>
@@ -199,8 +199,8 @@ function render(){
   name:`<span title="${esc(t.name)}">${esc(t.name)}</span>`,size:t.kind==="m3u8"&&t.status!=="done"?t.size+" 分片":fmt(t.size),
   done:t.kind==="m3u8"&&t.status!=="done"?t.done+" 分片":fmt(t.done),
   percent:`<span class="prog"><i style="width:${t.percent}%"></i><span>${t.percent}%</span></span>`,
-  elapsed_sec:fmtT(t.elapsed_sec),eta_sec:fmtT(t.eta_sec),speed:t.speed?fmt(t.speed)+"/s":"—",
-  threads:(t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k")?`${t.connections||0} 节点/${t.num_seeders||0} 做种`:t.threads,retries:t.retries,
+  elapsed_sec:fmtT(t.elapsed_sec),eta_sec:t.status==="deleted"?"—":fmtT(t.eta_sec),speed:t.status==="deleted"?"—":(t.speed?fmt(t.speed)+"/s":"—"),
+  threads:t.status==="deleted"?"—":((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k")?`${t.connections||0} 节点/${t.num_seeders||0} 做种`:t.threads),retries:t.retries,
   path:`<span title="${esc(t.path)}">${esc(t.path||"—")}</span>`,url_display:`<span title="${esc(t.url_display)}">${esc(t.url_display)}</span>`};
   return `<tr class="${selected.has(t.id)?"sel":""}" onclick="pick(event,'${t.id}')" ondblclick="dbl('${t.id}')" oncontextmenu="ctxMenu(event,'${t.id}')">
   <td><input type="checkbox" ${selected.has(t.id)?"checked":""} onclick="event.stopPropagation();toggleSel('${t.id}',this.checked)"></td>`+
@@ -221,6 +221,7 @@ function bitfieldFracs(t){
  for(let i=0;i<n;i++){const byte=parseInt(hex.substr((i>>3)*2,2)||"0",16);out[i]=(byte>>(7-(i&7)))&1}
  return out}
 function buildChunkModel(t){
+ if(t&&t.status==="deleted")return{fracs:[],doing:new Set(),info:"已删除，不再下载",hover:"已删除，不再下载",placeholder:true};
  if(!t)return{fracs:[],doing:new Set(),info:"选中任务后显示分块",hover:"",placeholder:true};
  const downloading=t.status==="downloading";
  if(t.status==="done"){
@@ -308,8 +309,8 @@ function renderBottom(){
  const hist=t.speed_hist||[];const max=Math.max(1024,...hist);
  ctx.strokeStyle="#1677d2";ctx.lineWidth=2;ctx.beginPath();
  hist.forEach((v,i)=>{const x=i/Math.max(1,hist.length-1)*292+4,y=70-v/max*62;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
- document.getElementById("speedInfo").textContent="当前 "+(t.speed?fmt(t.speed)+"/s":"—")+"，峰值 "+fmt(max)+"/s"+
-  (((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k"))?` · 连接节点 ${t.connections||0} · 做种 ${t.num_seeders||0} · tracker ${t.tracker_count||0}`:"");
+ document.getElementById("speedInfo").textContent=t.status==="deleted"?"已删除，不再下载":("当前 "+(t.speed?fmt(t.speed)+"/s":"—")+"，峰值 "+fmt(max)+"/s"+
+  (((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k"))?` · 连接节点 ${t.connections||0} · 做种 ${t.num_seeders||0} · tracker ${t.tracker_count||0}`:""));
 }
 function pick(e,id){if(!e.ctrlKey&&!e.metaKey)selected.clear();selected.add(id);render()}
 function toggleSel(id,on){on?selected.add(id):selected.delete(id);render()}

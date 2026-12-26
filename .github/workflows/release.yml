@@ -1,0 +1,135 @@
+# 小不点下载器自动构建：构建打包 -> Windows 真机冒烟 -> tag 时发 Release
+# 推 main 或手动运行只构建+冒烟；推 v* tag 才发布 Release。
+name: Release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mingw
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Fetch vendor (pinned version + sha256)
+        run: |
+          set -e
+          mkdir -p vendor/python vendor/aria2-next
+          # Python 3.12.10 embeddable 官方包
+          curl -fsSL -o /tmp/python-embed.zip \
+            https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip
+          echo "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3  /tmp/python-embed.zip" | sha256sum -c -
+          python3 -c "import zipfile; zipfile.ZipFile('/tmp/python-embed.zip').extractall('vendor/python')"
+          rm -f vendor/python/python.exe vendor/python/pythonw.exe
+          # Aria2 Next 3.1.5（MotrixNext/Rayburst v4.1.4 固定 commit 的 sidecar，见 licenses/ENGINE-SOURCE.txt）
+          curl -fsSL -o vendor/aria2-next/aria2c.exe \
+            https://raw.githubusercontent.com/AnInsomniacy/motrix-next/182f38fee9cba06a8eeebbc3c5aeedb3110bb6b3/src-tauri/binaries/aria2-next-x86_64-pc-windows-msvc.exe
+          echo "d75ad2c0df54f55bfbbac368b891328e4d5cedafce2b7f78ce58663474b5b9ca  vendor/aria2-next/aria2c.exe" | sha256sum -c -
+          cp licenses/COPYING-aria2-next.txt licenses/LICENSE-MotrixNext.txt vendor/aria2-next/
+          cp licenses/ENGINE-SOURCE.txt vendor/aria2-next/SOURCE.txt
+      - name: Restore icons (base64 in repo, hash-checked)
+        run: |
+          set -e
+          mkdir -p extension/icons
+          base64 -d .github/assets/app.ico.b64 > launcher/app.ico
+          for n in 16 32 48 128; do
+            base64 -d ".github/assets/icon${n}.png.b64" > "extension/icons/icon${n}.png"
+          done
+          echo "a3bfc007fc908ebcb6f31fbbefcb319624a8590c812c1adc85d460afc45561e9  launcher/app.ico" | sha256sum -c -
+          echo "d64e4dd4d115a4981a0d3155c1a00c2a2edfb835a01b73bcbe7d7bfd5228a456  extension/icons/icon16.png" | sha256sum -c -
+          echo "63e4fe5c7c636e41c73df3ddd5cd5cea1781c674c87155cae4c9c6fb30d042d5  extension/icons/icon32.png" | sha256sum -c -
+          echo "01bebb9f13944a1e7d6f9ec71c148ba432648462811c45a6577e84ed78eaa7cd  extension/icons/icon48.png" | sha256sum -c -
+          echo "6f5750f97868d520ad963f1dec7e6e2953bdc6ae505c4fd8bc2f4beb9ba9b096  extension/icons/icon128.png" | sha256sum -c -
+      - name: Build package
+        env:
+          XBD_ZIP: ${{ github.workspace }}/dist/xiaobudian-downloader-windows.zip
+        run: bash build.sh
+      - name: Test
+        run: |
+          set -e
+          # 部分测试写死了本地路径，CI 里用软链适配，不改测试代码
+          mkdir -p ~/workspace/your_files ~/workspace/tools/llvm-mingw/bin
+          cp dist/xiaobudian-downloader-windows.zip ~/workspace/your_files/
+          ln -sf "$(command -v x86_64-w64-mingw32-objdump)" \
+            ~/workspace/tools/llvm-mingw/bin/x86_64-w64-mingw32-objdump
+          for t in test_aria2_next test_bt test_chunks test_deleted test_installer test_open_ui test_pause test_all test_round3; do
+            echo "== $t =="
+            python3 "tests/$t.py" 2>&1 | tee "/tmp/$t.log"
+            if grep -qE "^FAIL[ :]|FAILURES [1-9]" "/tmp/$t.log"; then
+              echo "$t 有失败项"; exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: dist/xiaobudian-downloader-windows.zip
+          if-no-files-found: error
+  smoke:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: pkg
+      - name: Smoke test on real Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = Get-ChildItem pkg/*.zip | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath unpacked
+          $installer = Get-ChildItem unpacked -Recurse -Filter "*安装版.exe" | Select-Object -First 1
+          if (-not $installer) { throw "installer missing" }
+          $dir = "$env:RUNNER_TEMP\XBDTest"
+          $p = Start-Process $installer.FullName -ArgumentList "/S", "/D=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "silent install exit $($p.ExitCode)" }
+          foreach ($f in @("aria2c.exe", "app.py", "ui.html", "python312.dll", "extension\manifest.json", "extension\icons\icon128.png")) {
+            if (-not (Test-Path "$dir\$f")) { throw "missing $f" }
+          }
+          $ver = & "$dir\aria2c.exe" --version | Select-Object -First 1
+          Write-Host "aria2 version: $ver"
+          if ($ver -notmatch "3\.1\.5") { throw "unexpected aria2 version" }
+          # 数据标记：卸载后必须保留
+          New-Item -ItemType Directory -Force "$dir\data" | Out-Null
+          Set-Content "$dir\data\keep.txt" "keep"
+          $uninstaller = Get-ChildItem $dir -Filter "卸载*.exe" | Select-Object -First 1
+          if (-not $uninstaller) { throw "uninstaller missing" }
+          $p = Start-Process $uninstaller.FullName -ArgumentList "/uninstall", "/S" -Wait -PassThru
+          Start-Sleep -Seconds 5
+          if (Test-Path "$dir\aria2c.exe") { throw "aria2c not removed" }
+          if (-not (Test-Path "$dir\data\keep.txt")) { throw "data not preserved" }
+          Write-Host "smoke OK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-verified
+          path: pkg/xiaobudian-downloader-windows.zip
+          if-no-files-found: error
+  release:
+    needs: smoke
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-verified
+          path: dist
+      - name: Publish release
+        run: |
+          set -e
+          cd dist
+          sha256sum xiaobudian-downloader-windows.zip > SHA256SUMS.txt
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" xiaobudian-downloader-windows.zip SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" xiaobudian-downloader-windows.zip SHA256SUMS.txt \
+              --title "小不点下载器 $TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

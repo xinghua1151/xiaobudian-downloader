@@ -29,6 +29,15 @@ check("快捷方式指向实际目录", src.count("make_shortcut(lnk, mainExe, g
 check("卸载只删已知清单", "KNOWN_FILES" in src and "只删已知程序文件清单" in src)
 check("卸载无整目录删除", "delete_tree" not in src and "rmdir /s" not in src and 'rmdir \\"%s\\"' in src)
 check("构建生成清单+载荷大小", "installer_files.h" in build and "PAYLOAD_EXTRACTED_BYTES" in build)
+# 静默安装（CI smoke 真机失败修复）：参数、绝对路径解压、兜底、日志、退出码
+check("静默参数/S /D= /uninstall", 'L"/S"' in src and 'L"/D="' in src and 'L"/uninstall"' in src)
+check("tar用System32绝对路径防GNU tar抢先",
+      "GetSystemDirectoryW" in src and r"%s\\tar.exe" in src and 'L"tar.exe -xf' not in src)
+check("解压兜底Expand-Archive绝对路径",
+      "Expand-Archive" in src and r"WindowsPowerShell\\v1.0\\powershell.exe" in src)
+check("解压后验关键文件含中文主程序", "payload_present" in src and r"\\小不点下载器.exe" in src)
+check("静默日志落TEMP", "xiaobudian-installer.log" in src and "log_line" in src)
+check("静默退出码区分校验/解压", "return 2;" in src and "? 0 : 3;" in src)
 
 hdr_path = os.path.join(ROOT, "build/installer_files.h")
 check("清单头文件已生成", os.path.exists(hdr_path))

@@ -3,7 +3,10 @@
  * 点「浏览…」改到任意文件夹；记住上次安装目录，覆盖升级默认装回原处。
  * 数据在 %LOCALAPPDATA%\XiaobudianDownloader\data，与程序分离，覆盖升级/卸载默认保留。
  * 用法：双击图形安装；/S 静默安装；/D=路径 指定目录；/uninstall 卸载。
- * 载荷 payload.zip 以资源形式嵌入，用 Windows 自带 tar.exe 解压。
+ * 静默安装退出码：0 成功，2 校验失败（路径/空间/权限），3 解压失败；
+ * 过程日志写 %TEMP%\xiaobudian-installer.log。
+ * 载荷 payload.zip 以资源形式嵌入，用 System32 自带 tar.exe（bsdtar）解压，
+ * 必须用绝对路径：裸 tar.exe 会被 PATH 里 Git/MSYS 的 GNU tar 抢先（解不了 zip）。
  * 卸载只删已知程序文件清单（installer_files.h，构建时由载荷生成），不整目录删除。
  */
 #define WIN32_LEAN_AND_MEAN
@@ -46,9 +49,20 @@ static HWND g_status = NULL, g_btn = NULL, g_btnCancel = NULL, g_btnBrowse = NUL
 static HWND g_editDir = NULL, g_space = NULL, g_chkDesktop = NULL, g_chkLaunch = NULL;
 static HBRUSH g_bgBrush = NULL, g_bannerBrush = NULL;
 static int g_silent = 0;
+static wchar_t g_logPath[MAX_PATH * 2] = L"";
+
+/* 静默模式日志：失败原因落盘，CI 与用户排障都看这个文件 */
+static void log_line(const wchar_t *s) {
+    if (!g_logPath[0]) return;
+    FILE *f = _wfopen(g_logPath, L"a,ccs=UTF-8");
+    if (!f) return;
+    fwprintf(f, L"%s\n", s);
+    fclose(f);
+}
 
 static void set_status(const wchar_t *s) {
     if (g_status) SetWindowTextW(g_status, s);
+    if (g_silent) log_line(s);
 }
 
 static int dir_exists(const wchar_t *p) {
@@ -276,39 +290,105 @@ static int validate_install_dir(int interactive) {
     return 1;
 }
 
+/* 跑一个解压命令，输出追加进日志；返回退出码，启动失败返回 -1 */
+static int run_extract_cmd(wchar_t *cmd) {
+    STARTUPINFOW si; PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si)); si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    HANDLE log = INVALID_HANDLE_VALUE;
+    if (g_logPath[0]) {
+        log = CreateFileW(g_logPath, FILE_APPEND_DATA,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL, NULL);
+        if (log != INVALID_HANDLE_VALUE) {
+            si.dwFlags |= STARTF_USESTDHANDLES;
+            si.hStdOutput = log;
+            si.hStdError = log;
+            si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        }
+    }
+    ZeroMemory(&pi, sizeof(pi));
+    int code = -1;
+    if (CreateProcessW(NULL, cmd, NULL, NULL, log != INVALID_HANDLE_VALUE,
+                       CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 180000);
+        DWORD c = 1;
+        GetExitCodeProcess(pi.hProcess, &c);
+        code = (int)c;
+        CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+    } else {
+        wchar_t msg[512];
+        _snwprintf(msg, 512, L"解压命令启动失败，错误码 %lu", GetLastError());
+        log_line(msg);
+    }
+    if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
+    return code;
+}
+
+/* PowerShell 单引号字符串转义：' -> '' */
+static void ps_escape(const wchar_t *in, wchar_t *out, size_t outsz) {
+    size_t o = 0;
+    for (size_t i = 0; in[i] && o + 2 < outsz; i++) {
+        if (in[i] == L'\'') out[o++] = L'\'';
+        out[o++] = in[i];
+    }
+    out[o] = 0;
+}
+
+static int payload_present(const wchar_t *destDir) {
+    wchar_t p[MAX_PATH * 2];
+    _snwprintf(p, MAX_PATH * 2, L"%s\\app.py", destDir);
+    if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) return 0;
+    _snwprintf(p, MAX_PATH * 2, L"%s\\aria2c.exe", destDir);
+    if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) return 0;
+    /* 中文主程序名也验：解压工具编码不对会把名字弄坏，此时走兜底重解 */
+    _snwprintf(p, MAX_PATH * 2, L"%s\\小不点下载器.exe", destDir);
+    return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+}
+
 static int extract_payload(const wchar_t *destDir) {
     HRSRC res = FindResourceW(NULL, MAKEINTRESOURCEW(IDR_PAYLOAD), RT_RCDATA);
-    if (!res) return 0;
+    if (!res) { log_line(L"载荷资源缺失"); return 0; }
     HGLOBAL h = LoadResource(NULL, res);
     DWORD size = SizeofResource(NULL, res);
     void *data = LockResource(h);
-    if (!data || !size) return 0;
+    if (!data || !size) { log_line(L"载荷资源读取失败"); return 0; }
     wchar_t tmpDir[MAX_PATH], zipPath[MAX_PATH * 2];
     GetTempPathW(MAX_PATH, tmpDir);
     _snwprintf(zipPath, MAX_PATH * 2, L"%sxbd-payload-%lu.zip", tmpDir, GetCurrentProcessId());
     HANDLE f = CreateFileW(zipPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
-    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (f == INVALID_HANDLE_VALUE) { log_line(L"临时载荷文件写不进去"); return 0; }
     DWORD written = 0;
     WriteFile(f, data, size, &written, NULL);
     CloseHandle(f);
-    if (written != size) { DeleteFileW(zipPath); return 0; }
+    if (written != size) { DeleteFileW(zipPath); log_line(L"临时载荷文件没写全（空间不足？）"); return 0; }
     ensure_dir(destDir);
-    wchar_t cmd[MAX_PATH * 4];
-    _snwprintf(cmd, MAX_PATH * 4, L"tar.exe -xf \"%s\" -C \"%s\"", zipPath, destDir);
-    STARTUPINFOW si; PROCESS_INFORMATION pi;
-    ZeroMemory(&si, sizeof(si)); si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
-    ZeroMemory(&pi, sizeof(pi));
-    int ok = 0;
-    if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
-        WaitForSingleObject(pi.hProcess, 180000);
-        DWORD code = 1;
-        GetExitCodeProcess(pi.hProcess, &code);
-        ok = (code == 0);
-        CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+    wchar_t sysDir[MAX_PATH], cmd[MAX_PATH * 6], msg[1024];
+    GetSystemDirectoryW(sysDir, MAX_PATH);
+    /* 绝对路径调 System32 的 bsdtar，防 PATH 里 GNU tar 抢先解不了 zip */
+    _snwprintf(cmd, MAX_PATH * 6, L"\"%s\\tar.exe\" -xf \"%s\" -C \"%s\"", sysDir, zipPath, destDir);
+    int code = run_extract_cmd(cmd);
+    _snwprintf(msg, 1024, L"tar.exe 解压退出码 %d -> %s", code, destDir);
+    log_line(msg);
+    if (code != 0 || !payload_present(destDir)) {
+        /* 兜底：PowerShell Expand-Archive（同样绝对路径） */
+        wchar_t zipEsc[MAX_PATH * 4], destEsc[MAX_PATH * 4];
+        ps_escape(zipPath, zipEsc, MAX_PATH * 4);
+        ps_escape(destDir, destEsc, MAX_PATH * 4);
+        _snwprintf(cmd, MAX_PATH * 6,
+            L"\"%s\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -ExecutionPolicy Bypass "
+            L"-Command \"Expand-Archive -LiteralPath '%s' -DestinationPath '%s' -Force\"",
+            sysDir, zipEsc, destEsc);
+        code = run_extract_cmd(cmd);
+        _snwprintf(msg, 1024, L"Expand-Archive 兜底退出码 %d", code);
+        log_line(msg);
     }
     DeleteFileW(zipPath);
-    return ok;
+    if (!payload_present(destDir)) {
+        log_line(L"解压后关键文件缺失（app.py/aria2c.exe）");
+        return 0;
+    }
+    return 1;
 }
 
 static int make_shortcut(const wchar_t *lnkPath, const wchar_t *target, const wchar_t *workDir, const wchar_t *desc) {
@@ -585,10 +665,19 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmdline, int show) {
             normalize_dir(g_installDir);
         }
     }
+    if (g_silent || uninstall) {
+        wchar_t tmpDir[MAX_PATH];
+        GetTempPathW(MAX_PATH, tmpDir);
+        _snwprintf(g_logPath, MAX_PATH * 2, L"%sxiaobudian-installer.log", tmpDir);
+        wchar_t msg[1024];
+        _snwprintf(msg, 1024, L"--- %s %s 目标目录 %s ---",
+                   uninstall ? L"卸载" : L"静默安装", APP_VERSION, g_installDir);
+        log_line(msg);
+    }
     if (uninstall) return do_uninstall() ? 0 : 1;
     if (g_silent) {
-        if (!validate_install_dir(0)) return 1;
-        return do_install(1) ? 0 : 1;
+        if (!validate_install_dir(0)) return 2;
+        return do_install(1) ? 0 : 3;
     }
 
     g_bgBrush = CreateSolidBrush(RGB(237, 242, 252));      /* 分类树淡蓝 */

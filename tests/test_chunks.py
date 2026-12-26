@@ -58,7 +58,7 @@ check("界面无暂无分块信息空白", "暂无分块信息" not in ui)
 for needle in ("chunkCanvas", "bitfieldFracs", "seg_frac", "ResizeObserver", "roundRect",
                "#FFC21C", "#97CCEC", "#EDF2F7", "正在获取种子分片信息"):
     check(f"界面含 {needle}", needle in ui)
-check("版本1.3.1", app.VERSION == "1.3.1" and "1.3.1" in ui)
+check("版本1.4.0", app.VERSION == "1.4.0" and "1.4.0" in ui)
 
 # --- JS 逻辑真跑：抽 buildChunkModel/bitfieldFracs 用 node 验 ---
 start = ui.index("let chunkModel=")

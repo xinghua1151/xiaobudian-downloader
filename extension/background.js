@@ -247,7 +247,7 @@ async function getSettings() {
   return { apiBase: apiBase, token: token };
 }
 
-async function sendToDownloader(urls, pageTitle, pageUrl) {
+async function sendToDownloader(urls, pageTitle, pageUrl, video) {
   const clean = (urls || []).filter(function (u) { return typeof u === "string" && /^https?:\/\//i.test(u); });
   if (!clean.length) return { ok: false, error: "没有可发送的链接。" };
 
@@ -273,7 +273,9 @@ async function sendToDownloader(urls, pageTitle, pageUrl) {
         urls: clean,
         source: "extension",
         pageTitle: pageTitle || "",
-        pageUrl: pageUrl || ""
+        pageUrl: pageUrl || "",
+        force_video: !!video,
+        title: video ? (pageTitle || "") : ""
       }),
       signal: controller.signal
     });
@@ -326,16 +328,24 @@ chrome.runtime.onInstalled.addListener(function () {
       title: "用小不点下载器下载",
       contexts: ["link", "video", "audio", "page"]
     });
+    chrome.contextMenus.create({
+      id: "xbd-download-video",
+      title: "用小不点下载当前页视频（yt-dlp）",
+      contexts: ["page"]
+    });
   });
 });
 
 chrome.contextMenus.onClicked.addListener(async function (info, tab) {
-  if (info.menuItemId !== "xbd-download") return;
-  const url = info.linkUrl || info.srcUrl || info.pageUrl || (tab && tab.url) || "";
+  if (info.menuItemId !== "xbd-download" && info.menuItemId !== "xbd-download-video") return;
+  const isVideo = info.menuItemId === "xbd-download-video";
+  const url = isVideo ? (info.pageUrl || (tab && tab.url) || "")
+                      : (info.linkUrl || info.srcUrl || info.pageUrl || (tab && tab.url) || "");
   const result = await sendToDownloader(
     [url],
     tab ? tab.title : "",
-    info.pageUrl || (tab ? tab.url : "")
+    info.pageUrl || (tab ? tab.url : ""),
+    isVideo
   );
   const tabId = tab ? tab.id : null;
   if (result.ok) {
@@ -350,7 +360,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (!msg || typeof msg !== "object") return false;
 
   if (msg.type === "xbd-send") {
-    sendToDownloader(msg.urls || [], msg.pageTitle || "", msg.pageUrl || "")
+    sendToDownloader(msg.urls || [], msg.pageTitle || "", msg.pageUrl || "", !!msg.video)
       .then(sendResponse)
       .catch(function (e) {
         sendResponse({ ok: false, error: "发送失败：" + (e && e.message ? e.message : "未知错误") });

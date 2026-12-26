@@ -11,7 +11,7 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + (f" | {detail}" if detail else ""))
     if not ok: fails.append(name)
 
-check("版本1.3.1", app.VERSION == "1.3.1")
+check("版本1.4.0", app.VERSION == "1.4.0")
 trs = app.public_trackers()
 check("公共tracker>=10", len(trs) >= 10, str(len(trs)))
 check("含opentrackr", any("opentrackr" in t for t in trs))
@@ -97,7 +97,7 @@ check("自检含tracker项", any("tracker" in i["name"] for i in r["items"]))
 
 # UI 静态
 ui = open(os.path.join(ROOT, "src", "ui.html"), encoding="utf-8").read()
-for needle in ("BT 连接自检", "setBtPort", "btSelfcheck", "做种", "1.3.1"):
+for needle in ("BT 连接自检", "setBtPort", "btSelfcheck", "做种", "1.4.0"):
     check(f"界面含 {needle}", needle in ui)
 
 print(f"\n{len(fails)} failures")

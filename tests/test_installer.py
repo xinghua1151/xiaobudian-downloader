@@ -12,7 +12,7 @@ def check(name, ok, detail=""):
 src = open(os.path.join(ROOT, "installer/installer.c"), encoding="utf-8").read()
 build = open(os.path.join(ROOT, "build.sh"), encoding="utf-8").read()
 
-check("版本1.3.1", 'APP_VERSION L"1.3.1"' in src)
+check("版本1.4.0", 'APP_VERSION L"1.4.0"' in src)
 check("有浏览按钮+文件夹对话框", "浏览…" in src and "SHBrowseForFolderW" in src and "BIF_RETURNONLYFSDIRS" in src)
 check("有安装位置输入框", "g_editDir" in src and "安装位置：" in src)
 check("默认当前用户目录免管理员", r"%s\\Programs\\XiaobudianDownloader" in src)
@@ -58,9 +58,9 @@ with zipfile.ZipFile(ZIP) as z:
           and "小不点下载器-绿色版/小不点下载器.exe" in names and "使用说明.txt" in names)
     inst = z.read("小不点下载器-安装版.exe")
     check("安装器PE且含浏览/版本字符串",
-          inst[:2] == b"MZ" and "浏览".encode("utf-16-le") in inst and "1.3.1".encode("utf-16-le") in inst)
+          inst[:2] == b"MZ" and "浏览".encode("utf-16-le") in inst and "1.4.0".encode("utf-16-le") in inst)
     ui = z.read("小不点下载器-绿色版/ui.html").decode("utf-8")
-    check("界面无Emby入口且版本1.3.1", "Emby" not in ui and "1.3.1" in ui)
+    check("界面无Emby入口且版本1.4.0", "Emby" not in ui and "1.4.0" in ui)
     note = z.read("使用说明.txt").decode("utf-8")
     check("说明写清可选目录与保数据", "浏览" in note and "覆盖升级默认装回" in note and "data" in note)
 

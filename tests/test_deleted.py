@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v1.3.1 已删除专项：删除即停、不读数、不计总速度、重启不复活、彻底删除清记录。"""
+"""v1.4.0 已删除专项：删除即停、不读数、不计总速度、重启不复活、彻底删除清记录。"""
 import hashlib, importlib.util, json, os, random, re, subprocess, sys, tempfile, threading, time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,7 +13,7 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + (f" | {detail}" if detail else ""), flush=True)
     if not ok: fails.append(name)
 
-check("版本1.3.1", app.VERSION == "1.3.1", app.VERSION)
+check("版本1.4.0", app.VERSION == "1.4.0", app.VERSION)
 
 def make_handler():
     h = object.__new__(app.Handler); h.sent = []
@@ -87,7 +87,7 @@ app.ARIA = real
 # UI 静态：已删除行不显示速度/节点
 ui = open(os.path.join(ROOT, "src", "ui.html"), encoding="utf-8").read()
 check("界面已删除静态读数", "t.status===\"deleted\"" in ui and "已删除，不再下载" in ui)
-check("界面版本1.3.1", "1.3.1" in ui)
+check("界面版本1.4.0", "1.4.0" in ui)
 
 # HTTP 真下载：下载中删除后状态保持已删除、done/speed 不再变；重启不复活；彻底删除消失
 random.seed(11)

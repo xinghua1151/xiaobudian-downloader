@@ -110,13 +110,21 @@ body.dark .card input,body.dark .card textarea,body.dark .card select{background
 <div id="ctx"></div><div id="toast"></div>
 
 <div class="modal" id="mNew"><div class="card"><h2>新建下载任务</h2>
-<label>链接（一行一个，支持直链 / magnet 磁力 / ed2k / m3u8）</label>
-<textarea id="newUrls" rows="5" placeholder="https://example.com/file.zip&#10;magnet:?xt=urn:btih:..."></textarea>
+<label>链接（一行一个，支持直链 / magnet 磁力 / ed2k / m3u8 / 视频页面）</label>
+<textarea id="newUrls" rows="5" placeholder="https://example.com/file.zip&#10;https://www.youtube.com/watch?v=...&#10;https://www.bilibili.com/video/BV..."></textarea>
+<label style="font-weight:400"><input type="checkbox" id="newVideo" style="width:auto" onchange="toggleVideoOpts()"> 这是视频页面链接（YouTube/B站等，用 yt-dlp 解析下载）</label>
+<div id="videoOpts" style="display:none;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:6px">
+<div class="row"><button class="btn ghost" onclick="resolveVideo()">解析视频（标题/清晰度）</button>
+<div><label style="margin:0">清晰度</label><select id="videoQuality"><option value="0">最高画质 MP4</option><option value="2160">2160p</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option><option value="mp3">仅 MP3 音频</option></select></div>
+<div><label style="margin:0">合集选集（第几集，单视频留空）</label><input id="videoEpisode" type="number" min="1" placeholder="如 3"></div></div>
+<label style="font-weight:400"><input type="checkbox" id="videoSubs" style="width:auto"> 下载字幕（中英字幕嵌入 MP4，没有字幕的视频自动跳过）</label>
+<div class="hint" id="videoInfo">YouTube、B站等链接会自动识别为视频任务。首次使用要下载 yt-dlp + ffmpeg 组件约 140 MB（官方固定版本，校验后运行），之后不用再下。合集先选一集下载。DRM/会员/登录墙视频不下载。</div>
+</div>
 <div class="row"><div><label>保存目录（留空用默认+分类）</label><input id="newDir" placeholder="如 D:\下载"></div>
 <div><label>线程数</label><input id="newThreads" type="number" min="1" max="32" value="8"></div>
 <div><label>限速 KB/s（0不限）</label><input id="newLimit" type="number" min="0" value="0"></div></div>
 <label>哈希校验（可选，粘贴官方 MD5/SHA-256，下载完自动比对）</label><input id="newHash" placeholder="如 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855">
-<div class="hint">网盘分享页链接会如实提示需要直链；加密/付费视频流不下载。危险扩展名下载完会警告，不会自动运行。</div>
+<div class="hint">网盘分享页链接会如实提示需要直链；加密/付费/DRM 视频不下载，不导 Cookie。危险扩展名下载完会警告，不会自动运行。</div>
 <div class="btns"><button class="btn ghost" onclick="closeModal('mNew')">取消</button><button class="btn" onclick="submitNew()">开始下载</button></div></div></div>
 
 <div class="modal" id="mSettings"><div class="card"><h2>设置</h2>
@@ -145,7 +153,7 @@ body.dark .card input,body.dark .card textarea,body.dark .card select{background
 2. 点「加载已解压的扩展程序」，选软件文件夹里的 <b>extension</b> 文件夹。<br>
 3. 打开公开视频页，扩展图标会显示嗅探到的视频数量；点开勾选后发送到下载器。<br>
 4. 首次使用在扩展弹窗填入令牌（设置页可复制）。<br>
-m3u8 分片会合并为 .ts 文件（播放器可直接播）；加密/付费流会明确提示不可下载，不绕 DRM。
+m3u8 分片会合并为 .ts 文件（播放器可直接播）；视频页面点弹窗里的「发送当前页为视频」按 yt-dlp 任务下载。加密/付费/DRM 内容会明确提示不可下载，不绕 DRM、不导 Cookie。
 </div><div class="btns"><button class="btn" onclick="closeModal('mSniff')">知道了</button></div></div></div>
 
 <div class="modal" id="mHash"><div class="card"><h2>哈希校验</h2>
@@ -158,9 +166,10 @@ m3u8 分片会合并为 .ts 文件（播放器可直接播）；加密/付费流
 
 <div class="modal" id="mAbout"><div class="card"><h2>关于小不点下载器</h2>
 <div class="hint" style="font-size:13px;color:inherit;line-height:1.9">
-版本 1.3.1，个人自用，无广告无捆绑。界面按经典三栏下载器布局原创重写。<br>
+版本 1.4.0，个人自用，无广告无捆绑。界面按经典三栏下载器布局原创重写。<br>
 直链多线程断点续传；磁力/种子/ED2K 由随包 Aria2 Next 3.1.5 内核驱动（MotrixNext/Rayburst 项目，MIT；引擎 GPLv2+）；<br>
-网页视频嗅探用随包浏览器扩展。<br>
+网页视频嗅探用随包浏览器扩展；视频页面（YouTube/B站等）用 yt-dlp 解析下载，<br>
+首次使用自动下载 yt-dlp + ffmpeg 官方组件到数据目录 vendor 并校验 SHA-256。<br>
 任务与设置存在 %LOCALAPPDATA%\XiaobudianDownloader\data，覆盖升级不丢。<br>
 只下载自己有权获取的内容，不绕付费墙、会员限速与 DRM。
 </div><div class="btns"><button class="btn" onclick="closeModal('mAbout')">关闭</button></div></div></div>
@@ -200,7 +209,7 @@ function render(){
   done:t.kind==="m3u8"&&t.status!=="done"?t.done+" 分片":fmt(t.done),
   percent:`<span class="prog"><i style="width:${t.percent}%"></i><span>${t.percent}%</span></span>`,
   elapsed_sec:fmtT(t.elapsed_sec),eta_sec:t.status==="deleted"?"—":fmtT(t.eta_sec),speed:t.status==="deleted"?"—":(t.speed?fmt(t.speed)+"/s":"—"),
-  threads:t.status==="deleted"?"—":((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k")?`${t.connections||0} 节点/${t.num_seeders||0} 做种`:t.threads),retries:t.retries,
+  threads:t.status==="deleted"?"—":((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k")?`${t.connections||0} 节点/${t.num_seeders||0} 做种`:t.kind==="video"?(t.video_audio_only?"MP3":(t.video_height?t.video_height+"p":"最高画质")):t.threads),retries:t.retries,
   path:`<span title="${esc(t.path)}">${esc(t.path||"—")}</span>`,url_display:`<span title="${esc(t.url_display)}">${esc(t.url_display)}</span>`};
   return `<tr class="${selected.has(t.id)?"sel":""}" onclick="pick(event,'${t.id}')" ondblclick="dbl('${t.id}')" oncontextmenu="ctxMenu(event,'${t.id}')">
   <td><input type="checkbox" ${selected.has(t.id)?"checked":""} onclick="event.stopPropagation();toggleSel('${t.id}',this.checked)"></td>`+
@@ -310,7 +319,7 @@ function renderBottom(){
  ctx.strokeStyle="#1677d2";ctx.lineWidth=2;ctx.beginPath();
  hist.forEach((v,i)=>{const x=i/Math.max(1,hist.length-1)*292+4,y=70-v/max*62;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
  document.getElementById("speedInfo").textContent=t.status==="deleted"?"已删除，不再下载":("当前 "+(t.speed?fmt(t.speed)+"/s":"—")+"，峰值 "+fmt(max)+"/s"+
-  (((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k"))?` · 连接节点 ${t.connections||0} · 做种 ${t.num_seeders||0} · tracker ${t.tracker_count||0}`:""));
+  (((t.kind==="magnet"||t.kind==="torrent"||t.kind==="ed2k"))?` · 连接节点 ${t.connections||0} · 做种 ${t.num_seeders||0} · tracker ${t.tracker_count||0}`:t.kind==="video"&&t.comp_percent&&t.comp_percent<100?` · 下载视频组件 ${t.comp_percent}%`:""));
 }
 function pick(e,id){if(!e.ctrlKey&&!e.metaKey)selected.clear();selected.add(id);render()}
 function toggleSel(id,on){on?selected.add(id):selected.delete(id);render()}
@@ -355,10 +364,35 @@ function openModal(id){document.getElementById(id).classList.add("open")}
 function closeModal(id){document.getElementById(id).classList.remove("open")}
 async function openNew(batch){openModal("mNew");
  try{const txt=await navigator.clipboard.readText();if(txt&&/(https?:|magnet:)/.test(txt)&&!document.getElementById("newUrls").value)document.getElementById("newUrls").value=txt.trim()}catch(e){}}
+let resolvedTitle="";
+function toggleVideoOpts(){document.getElementById("videoOpts").style.display=document.getElementById("newVideo").checked?"block":"none"}
+function looksVideoPage(u){return /(youtube\.com|youtu\.be|bilibili\.com|b23\.tv|vimeo\.com|tiktok\.com|douyin\.com|twitch\.tv|nicovideo\.jp)/i.test(u)}
+async function resolveVideo(){const url=document.getElementById("newUrls").value.trim().split(/\s+/)[0];
+ const info=document.getElementById("videoInfo");if(!url){toast("先粘贴视频页面链接");return}
+ document.getElementById("newVideo").checked=true;toggleVideoOpts();
+ info.textContent="解析中…（首次使用要先下载视频组件约 140 MB）";
+ for(let i=0;i<240;i++){try{const d=await api("/api/video/resolve",{url});
+  if(d.need_components){const c=d.components||{};info.textContent=`首次使用：正在下载视频组件 ${c.label||""} ${c.percent||0}%…下完自动解析`;
+   await new Promise(r=>setTimeout(r,2000));continue}
+  const v=d.info;resolvedTitle=v.title||"";
+  if(v.is_playlist){info.textContent=`合集《${v.title}》共 ${v.count} 集。先选一集下载：在「合集选集」填集数（如 3），清晰度照常选。`+
+   (v.episodes&&v.episodes.length?" 第1集："+v.episodes[0].title:"");return}
+  const q=document.getElementById("videoQuality");
+  q.innerHTML='<option value="0">最高画质 MP4</option>'+(v.qualities||[]).map(x=>`<option value="${x.height}">${x.label}${x.size?"（约 "+fmt(x.size)+"）":""}</option>`).join("")+'<option value="mp3">仅 MP3 音频</option>';
+  info.textContent=`《${v.title}》${v.uploader?" · "+v.uploader:""}${v.duration?" · 时长 "+fmtT(v.duration):""}`+
+   ((v.subtitles&&v.subtitles.length)?` · 有字幕（${v.subtitles.slice(0,6).join("、")}）`:" · 无字幕信息")+"。选好清晰度点开始下载。";
+  return}catch(e){info.textContent="解析失败："+e.message;return}}
+ info.textContent="组件下载超时，请检查网络后重试解析。"}
 async function submitNew(){const text=document.getElementById("newUrls").value.trim();if(!text){toast("先粘贴链接");return}
+ const isVideo=document.getElementById("newVideo").checked||looksVideoPage(text);
+ const q=document.getElementById("videoQuality").value;
  const body={text,dir:document.getElementById("newDir").value.trim(),threads:+document.getElementById("newThreads").value||8,
-  speed_limit_kbps:+document.getElementById("newLimit").value||0,hash:document.getElementById("newHash").value.trim()};
- try{const d=await api("/api/add",body);closeModal("mNew");document.getElementById("newUrls").value="";
+  speed_limit_kbps:+document.getElementById("newLimit").value||0,hash:document.getElementById("newHash").value.trim(),
+  force_video:isVideo,video_audio_only:isVideo&&q==="mp3",
+  video_height:isVideo&&q!=="mp3"?(+q||0):0,video_subs:isVideo&&document.getElementById("videoSubs").checked,
+  playlist_index:isVideo?(+document.getElementById("videoEpisode").value||0):0,
+  title:isVideo?resolvedTitle:""};
+ try{const d=await api("/api/add",body);closeModal("mNew");document.getElementById("newUrls").value="";resolvedTitle="";
   toast("已添加 "+d.created.length+" 个任务"+(d.errors.length?"；"+d.errors.join("；"):""));curCat="正在下载";refresh()}catch(e){toast(e.message)}}
 function openSettings(){const s=state.settings;
  setDir.value=s.download_dir;setConcurrent.value=s.concurrent;setThreads.value=s.threads;setLimit.value=s.speed_limit_kbps;

@@ -232,7 +232,7 @@ async function loadResources() {
   render();
 }
 
-async function sendUrls(urls, btn) {
+async function sendUrls(urls, btn, video) {
   if (!urls.length) {
     showStatus("先勾选要发送的资源。", false);
     return;
@@ -244,7 +244,8 @@ async function sendUrls(urls, btn) {
       type: "xbd-send",
       urls: urls,
       pageTitle: currentTab ? (currentTab.title || "") : "",
-      pageUrl: currentTab ? (currentTab.url || "") : ""
+      pageUrl: currentTab ? (currentTab.url || "") : "",
+      video: !!video
     });
     if (result && result.ok) {
       showStatus("已发送 " + result.count + " 条到小不点下载器，打开下载器即可看到任务。", true);
@@ -306,6 +307,12 @@ $("btnSendSelected").addEventListener("click", function () {
     if (res) urls.push(res.url);
   });
   sendUrls(urls, $("btnSendSelected"));
+});
+$("btnSendPageVideo").addEventListener("click", function () {
+  if (!currentTab || !/^https?:\/\//i.test(currentTab.url || "")) {
+    showStatus("当前页不是普通网页，无法按视频发送。", false); return;
+  }
+  sendUrls([currentTab.url], $("btnSendPageVideo"), true);
 });
 $("btnSaveSettings").addEventListener("click", saveSettings);
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v1.3.1 MotrixNext/Aria2 Next 内核：ED2K 分类、引擎文件校验、Linux 同版引擎 RPC 实测。"""
+"""v1.4.0 MotrixNext/Aria2 Next 内核：ED2K 分类、引擎文件校验、Linux 同版引擎 RPC 实测。"""
 import hashlib, importlib.util, json, os, subprocess, tempfile, time, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ["XBD_DATA"] = tempfile.mkdtemp(prefix="xbd-next-")
@@ -9,7 +9,7 @@ fails = []
 def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + (f" | {detail}" if detail else ""), flush=True)
     if not ok: fails.append(name)
-check("版本1.3.1", app.VERSION == "1.3.1", app.VERSION)
+check("版本1.4.0", app.VERSION == "1.4.0", app.VERSION)
 check("ED2K分类", app.classify_url("ed2k://|file|a.iso|123|ABC|/")[0] == "ed2k")
 urls = app.extract_urls("ed2k://|file|a%20b.iso|123|ABC|/\nmagnet:?xt=urn:btih:abc")
 check("ED2K提取", len(urls) == 2 and urls[0].startswith("ed2k://"), str(urls))

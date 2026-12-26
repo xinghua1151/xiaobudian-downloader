@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""小不点个人下载器 v1.3.1 — Windows 版（MotrixNext/Aria2 Next 内核）
+"""小不点个人下载器 v1.4.0 — Windows 版（MotrixNext/Aria2 Next 内核 + yt-dlp 视频）
 原生 exe 启动器内嵌 Python 运行时运行本文件；界面为本地三栏经典布局（仿网际快车结构、原创实现）。
 只下载用户有权获取的内容；不绕 DRM/付费墙/会员限速。
 数据目录：%LOCALAPPDATA%\\XiaobudianDownloader\\data（安装版/绿色版共用，覆盖升级不丢）；
 可用环境变量 XBD_DATA 指定（测试用）。
 """
 import base64, ctypes, hashlib, json, os, re, shutil, socket, subprocess, sys, threading, time, traceback
-import urllib.request, urllib.error, urllib.parse, uuid
+import urllib.request, urllib.error, urllib.parse, uuid, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP_NAME = "小不点下载器"
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 ENGINE_NAME = "Aria2 Next 3.1.5（MotrixNext/Rayburst 内核）"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 IS_WIN = os.name == "nt"
@@ -29,7 +29,7 @@ DATA_DIR = default_data_dir()
 PARTS_DIR = os.path.join(DATA_DIR, "parts")
 os.makedirs(PARTS_DIR, exist_ok=True)
 PORT_PREF = int(os.environ.get("XBD_PORT", "18777"))
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) XiaobudianDownloader/1.3.1"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) XiaobudianDownloader/1.4.0"
 
 CATEGORIES = ["视频", "音频", "图片", "文档", "压缩包", "软件", "种子", "其他"]
 EXT_CAT = {}
@@ -243,8 +243,29 @@ def classify_url(url):
                 return "netdisk_share", label
             return "http", label
     if u.lower().startswith(("http://", "https://")):
+        if is_video_page_url(u):
+            return "video", ""
         return "http", ""
     return "unknown", ""
+
+# yt-dlp 支持的常见视频页面（只认页面链接；直链文件仍按直链下）
+VIDEO_PAGE_HOSTS = (
+    "youtube.com", "youtu.be", "bilibili.com", "b23.tv", "vimeo.com",
+    "tiktok.com", "douyin.com", "ixigua.com", "twitch.tv", "dailymotion.com",
+    "nicovideo.jp", "twitter.com", "x.com", "instagram.com", "youku.com",
+    "iqiyi.com", "v.qq.com", "mgtv.com", "sohu.com", "acfun.cn",
+    "soundcloud.com", "bandcamp.com", "reddit.com", "facebook.com",
+)
+def is_video_page_url(url):
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    if not any(host == h or host.endswith("." + h) for h in VIDEO_PAGE_HOSTS):
+        return False
+    path = urllib.parse.urlparse(url).path.lower()
+    # 直链文件不算视频页面
+    return not re.search(r"\.(mp4|mkv|webm|mp3|m4a|zip|exe|iso|pdf|torrent)$", path)
 
 def extract_urls(text):
     urls = []
@@ -374,7 +395,7 @@ class Aria2:
                     f"--bt-max-peers={max(10, int(STORE.settings.get('bt_max_peers', 100) or 100))}",
                     "--bt-tracker-connect-timeout=15", "--bt-tracker-timeout=30",
                     "--bt-request-peer-speed-limit=0", "--bt-peer-id-prefix=-XBD1310-",
-                    "--user-agent=XiaobudianDownloader/1.3.1 aria2-next/3.1.5",
+                    "--user-agent=XiaobudianDownloader/1.4.0 aria2-next/3.1.5",
                     "--quiet=true"]
             kw = {}
             if IS_WIN:
@@ -451,8 +472,31 @@ def freeze_deleted(t):
 class Engine:
     def __init__(self):
         self.running = {}   # id -> threading.Event(pause)
+        self.procs = {}     # id -> subprocess.Popen（yt-dlp 视频任务，暂停/删除时杀进程）
         self.lock = threading.Lock()
         self.stop_flag = False
+
+    def kill_proc(self, tid):
+        with self.lock:
+            proc = self.procs.get(tid)
+        if not proc or proc.poll() is not None:
+            return False
+        try:
+            if IS_WIN:
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            else:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except Exception:
+                    proc.kill()
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        return True
 
     def scheduler(self):
         while not self.stop_flag:
@@ -594,6 +638,8 @@ class Engine:
                 self.run_m3u8(t, pause_ev)
             elif kind == "mpd":
                 self.run_mpd(t, pause_ev)
+            elif kind == "video":
+                self.run_video(t, pause_ev)
             elif kind == "netdisk_share":
                 raise RuntimeError(f"这是{t.get('netdisk_label','网盘')}的分享页链接，不是直链。请在网盘里生成直链/用官方客户端下载后把直链粘贴进来；本软件不破解会员与提取码。")
             else:
@@ -1042,6 +1088,116 @@ class Engine:
         if not task_deleted(t):
             t["status"] = "done"
 
+
+    # ----- yt-dlp 视频 -----
+    def run_video(self, t, pause_ev):
+        if task_deleted(t):
+            freeze_deleted(t); return
+        ytdlp, ffmpeg = VIDEO_COMPONENTS.ensure_blocking(task=t)
+        if pause_ev.is_set() or t.get("pause_requested") or task_deleted(t):
+            raise InterruptedError()
+        workdir = os.path.join(PARTS_DIR, t["id"], "video")
+        os.makedirs(workdir, exist_ok=True)
+        t["category"] = "音频" if t.get("video_audio_only") else "视频"
+        qlabel = "仅 MP3" if t.get("video_audio_only") else (
+            f"{int(t['video_height'])}p" if t.get("video_height") else "最高画质")
+        task_log(t, f"视频下载（{qlabel}{'，含字幕' if t.get('video_subs') else ''}），"
+                    "音视频合并为 MP4；暂停保留分片，继续自动续传")
+        args = build_ytdlp_args(t, ytdlp, ffmpeg, workdir)
+        env = dict(os.environ); env["PYTHONIOENCODING"] = "utf-8"
+        kw = {"creationflags": 0x08000000} if IS_WIN else {}
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace", env=env, **kw)
+        with self.lock:
+            self.procs[t["id"]] = proc
+        last_err = ""; last_hist = 0.0
+        try:
+            for raw in proc.stdout:
+                line = raw.strip()
+                if not line:
+                    continue
+                if line.startswith("XBDPROG "):
+                    if task_deleted(t):
+                        freeze_deleted(t); continue
+                    parts = line.split()
+                    def num(x):
+                        try:
+                            return float(x)
+                        except Exception:
+                            return 0.0
+                    done = num(parts[1]) if len(parts) > 1 else 0
+                    total = num(parts[2]) if len(parts) > 2 else 0
+                    if not total and len(parts) > 3:
+                        total = num(parts[3])
+                    speed = num(parts[4]) if len(parts) > 4 else 0
+                    t["done"] = int(done)
+                    if total:
+                        t["size"] = int(total)
+                    t["speed"] = 0 if (t.get("pause_requested") or task_deleted(t)) else int(speed)
+                    frac = min(1.0, done / total) if total else 0.0
+                    t["seg_frac"] = [frac]; t["chunks"] = [2 if frac >= 1 else 1]
+                    if now() - last_hist >= 0.8:
+                        last_hist = now()
+                        t["speed_hist"] = (t.get("speed_hist") or [])[-59:] + [t["speed"]]
+                        STORE.save_tasks()
+                    continue
+                if "ERROR:" in line:
+                    last_err = line.split("ERROR:", 1)[1].strip()
+                    task_log(t, "yt-dlp 报错：" + last_err[:240])
+                elif any(k in line for k in ("[Merger]", "[ExtractAudio]", "[VideoConvertor]",
+                                              "[download] Destination", "[info]")):
+                    task_log(t, line[:240])
+                if pause_ev.is_set() or t.get("pause_requested") or task_deleted(t):
+                    self.kill_proc(t["id"])
+                    break
+            proc.wait(timeout=30)
+        finally:
+            with self.lock:
+                self.procs.pop(t["id"], None)
+        if task_deleted(t):
+            freeze_deleted(t); return
+        if pause_ev.is_set() or t.get("pause_requested"):
+            t["speed"] = 0
+            raise InterruptedError()
+        if proc.returncode != 0:
+            raise RuntimeError(video_error_hint(last_err) + (f"（{last_err[:200]}）" if last_err else ""))
+        # 找产物：workdir 里最大的媒体文件，字幕同名带走
+        media_ext = (".mp4", ".mp3", ".mkv", ".webm", ".m4a", ".mov", ".flac", ".wav", ".opus")
+        cands = []
+        for name in os.listdir(workdir):
+            fp = os.path.join(workdir, name)
+            if os.path.isfile(fp) and name.lower().endswith(media_ext) \
+                    and not name.endswith((".part", ".ytdl")):
+                cands.append(fp)
+        if not cands:
+            raise RuntimeError("yt-dlp 跑完了但没找到产物文件，请重试；若反复出现请看日志。")
+        main_file = max(cands, key=os.path.getsize)
+        t["name"] = sanitize_filename(os.path.basename(main_file), t["name"])
+        dest = self.resolve_rename(t, self.final_path(t))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.move(main_file, dest)
+        stem = os.path.splitext(os.path.basename(main_file))[0]
+        dest_stem = os.path.splitext(dest)[0]
+        for name in os.listdir(workdir):
+            if name.startswith(stem + ".") and name.lower().endswith((".srt", ".vtt", ".ass")):
+                try:
+                    shutil.move(os.path.join(workdir, name),
+                                dest_stem + name[len(stem):])
+                    task_log(t, f"字幕已保存：{dest_stem + name[len(stem):]}")
+                except Exception:
+                    pass
+        shutil.rmtree(os.path.join(PARTS_DIR, t["id"]), ignore_errors=True)
+        t["path"] = dest
+        t["size"] = t["done"] = os.path.getsize(dest)
+        t["speed"] = 0; t["finished"] = now(); t["error"] = ""
+        t["seg_frac"] = [1.0]; t["chunks"] = [2]
+        if task_deleted(t):
+            freeze_deleted(t); return
+        task_log(t, f"视频下载完成：{dest}")
+        self.after_done(t)
+        if not task_deleted(t):
+            t["status"] = "done"
+
     # ----- aria2 -----
     def run_aria(self, t):
         if task_deleted(t):
@@ -1098,10 +1254,273 @@ class Engine:
 
 ENGINE = Engine()
 
+
+# ---------- yt-dlp 视频下载（v1.4.0） ----------
+# 组件不进安装包：首次用视频功能时从官方固定版本下载到数据目录 vendor 并校验 SHA-256。
+# yt-dlp 2026.12.12（Unlicense；PyInstaller 打包件另含其依赖许可），
+# ffmpeg 9.1 essentials（gyan.dev 构建，GPLv3）。来源与哈希写死，校验不过不运行。
+YTDLP_VERSION = "2026.12.12"
+YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe"
+YTDLP_SHA256 = "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+YTDLP_SIZE = 23676803
+FFMPEG_VERSION = "9.1 essentials（gyan.dev）"
+FFMPEG_URL = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip"
+FFMPEG_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+FFMPEG_SIZE = 119467219
+VENDOR_DIR = os.path.join(DATA_DIR, "vendor")
+
+class ComponentMissing(RuntimeError):
+    pass
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def download_verified(url, dest, sha256, label, progress=None):
+    """下载到 .tmp、校验 SHA-256 通过才原子落位；校验不过删掉报错，绝不运行。"""
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".tmp"
+    h = hashlib.sha256(); got = 0; last_pct = -1
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        while True:
+            chunk = r.read(256 * 1024)
+            if not chunk:
+                break
+            f.write(chunk); h.update(chunk); got += len(chunk)
+            if progress and total:
+                pct = int(got * 100 / total)
+                if pct >= last_pct + 5:
+                    last_pct = pct; progress(label, pct, got, total)
+    if h.hexdigest() != sha256:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise RuntimeError(f"{label} 下载校验失败（SHA-256 对不上），已删掉坏文件，请重试；"
+                           "若反复失败可能是网络被劫持或源站更新，先不要用视频功能。")
+    os.replace(tmp, dest)
+    return got
+
+class VideoComponents:
+    """yt-dlp + ffmpeg 组件管理：状态、后台下载、就绪判断。"""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.state = {"ready": False, "downloading": False, "label": "", "percent": 0,
+                      "error": "", "ytdlp_version": YTDLP_VERSION, "ffmpeg_version": FFMPEG_VERSION}
+        self._thread = None
+
+    def paths(self):
+        ytdlp = os.environ.get("XBD_YTDLP") or os.path.join(VENDOR_DIR, "yt-dlp.exe" if IS_WIN else "yt-dlp")
+        ffmpeg = os.environ.get("XBD_FFMPEG") or os.path.join(VENDOR_DIR, "ffmpeg.exe" if IS_WIN else "ffmpeg")
+        return ytdlp, ffmpeg
+
+    def ready(self):
+        ytdlp, ffmpeg = self.paths()
+        ok = os.path.isfile(ytdlp) and os.path.isfile(ffmpeg)
+        with self.lock:
+            self.state["ready"] = ok
+        return ok
+
+    def status(self):
+        self.ready()
+        with self.lock:
+            return dict(self.state)
+
+    def ensure_async(self):
+        if self.ready():
+            return True
+        with self.lock:
+            if self._thread and self._thread.is_alive():
+                return False
+            self.state.update({"downloading": True, "error": "", "percent": 0, "label": "准备下载视频组件"})
+            self._thread = threading.Thread(target=self._ensure_quiet, daemon=True)
+            self._thread.start()
+        return False
+
+    def _ensure_quiet(self):
+        try:
+            self.ensure_blocking()
+        except Exception as e:
+            with self.lock:
+                self.state.update({"downloading": False, "error": str(e)[:300]})
+
+    def ensure_blocking(self, task=None):
+        if self.ready():
+            return self.paths()
+        if not IS_WIN and not (os.environ.get("XBD_YTDLP") and os.environ.get("XBD_FFMPEG")):
+            raise ComponentMissing("视频组件自动下载只支持 Windows 版；当前系统请手动安装 yt-dlp 与 ffmpeg。")
+        with self.lock:
+            self.state.update({"downloading": True, "error": ""})
+        def progress(label, pct, got, total):
+            with self.lock:
+                self.state.update({"label": label, "percent": pct})
+            if task is not None:
+                task["comp_label"] = label; task["comp_percent"] = pct
+                if pct in (0, 25, 50, 75, 100) or pct % 25 == 0:
+                    task_log(task, f"首次使用视频功能，下载{label}组件 {pct}%（{fmt_size(got)}/{fmt_size(total)}）")
+                STORE.save_tasks()
+        try:
+            ytdlp, ffmpeg = self.paths()
+            os.makedirs(VENDOR_DIR, exist_ok=True)
+            if not os.path.isfile(ytdlp):
+                if task is not None:
+                    task_log(task, f"首次使用视频功能：从官方 GitHub 下载 yt-dlp {YTDLP_VERSION}"
+                                   f"（约 {fmt_size(YTDLP_SIZE)}，校验 SHA-256 后才运行）")
+                download_verified(YTDLP_URL, ytdlp, YTDLP_SHA256, "yt-dlp", progress)
+            if not os.path.isfile(ffmpeg):
+                if task is not None:
+                    task_log(task, f"下载 ffmpeg {FFMPEG_VERSION}（约 {fmt_size(FFMPEG_SIZE)}，"
+                                   "合并音视频/转 MP3 用，校验 SHA-256 后才运行）")
+                zpath = os.path.join(VENDOR_DIR, "ffmpeg.zip")
+                download_verified(FFMPEG_URL, zpath, FFMPEG_SHA256, "ffmpeg", progress)
+                with zipfile.ZipFile(zpath) as z:
+                    for want in ("ffmpeg.exe", "ffprobe.exe"):
+                        member = next((n for n in z.namelist()
+                                       if n.replace("\\", "/").rstrip("/").endswith("/bin/" + want)), None)
+                        if not member:
+                            raise RuntimeError(f"ffmpeg 压缩包里没找到 {want}，组件不完整，请重试。")
+                        with z.open(member) as src, open(os.path.join(VENDOR_DIR, want), "wb") as out:
+                            shutil.copyfileobj(src, out, 1024 * 1024)
+                try:
+                    os.remove(zpath)
+                except OSError:
+                    pass
+            with open(os.path.join(VENDOR_DIR, "VIDEO-COMPONENTS.txt"), "w", encoding="utf-8") as f:
+                f.write("视频组件来源与许可\n"
+                        f"yt-dlp {YTDLP_VERSION}：{YTDLP_URL}\nSHA-256 {YTDLP_SHA256}\n"
+                        "许可：Unlicense（打包件含其依赖许可，见 https://github.com/yt-dlp/yt-dlp ）\n"
+                        f"ffmpeg {FFMPEG_VERSION}：{FFMPEG_URL}\nSHA-256 {FFMPEG_SHA256}\n"
+                        "许可：GPLv3（gyan.dev essentials 构建，见 https://www.gyan.dev/ffmpeg/builds/ ）\n")
+            with self.lock:
+                self.state.update({"downloading": False, "percent": 100, "label": "视频组件已就绪"})
+            if task is not None:
+                task["comp_percent"] = 100
+                task_log(task, "视频组件已就绪（yt-dlp + ffmpeg，校验通过）")
+            return self.paths()
+        except Exception:
+            with self.lock:
+                self.state["downloading"] = False
+            raise
+
+VIDEO_COMPONENTS = VideoComponents()
+
+def video_error_hint(msg):
+    m = str(msg or "")
+    low = m.lower()
+    if "drm" in low or "protected" in low:
+        return "这个视频带 DRM 保护，本软件不绕 DRM，无法下载。"
+    if any(k in low for k in ("sign in", "login", "private video", "members-only", "join this channel",
+                              "age-restricted", "confirm your age", "premium", "付费", "会员")):
+        return "这个视频需要登录/会员/年龄验证，本软件不导 Cookie 登录态、不绕付费墙，无法下载；公开视频可正常下。"
+    if "not available in your country" in low or "geo" in low and "restrict" in low:
+        return "这个视频在当前地区不可用（版权地区限制），无法下载。"
+    if "video unavailable" in low or "removed" in low or "404" in low:
+        return "视频不存在或已被删除/下架，请核对链接。"
+    if "unsupported url" in low:
+        return "yt-dlp 不支持这个链接，请确认是视频页面链接（不是首页/搜索页）。"
+    if "timed out" in low or "connection" in low or "network" in low:
+        return "网络连接失败，请检查网络后重试；已下部分会保留续传。"
+    return "视频下载失败，请看日志详情后重试。"
+
+def _ytdlp_json(ytdlp, url, extra):
+    args = [ytdlp, "-J", "--no-warnings", "--no-progress", "--socket-timeout", "30"] + extra + [url]
+    kw = {"creationflags": 0x08000000} if IS_WIN else {}
+    proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=120, **kw)
+    out = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not out:
+        err = ""
+        for line in (proc.stderr or "").splitlines():
+            if "ERROR" in line:
+                err = line.strip()
+        raise RuntimeError(video_error_hint(err or proc.stderr) + (f"（{err[:200]}）" if err else ""))
+    return json.loads(out.splitlines()[-1])
+
+def resolve_video(url):
+    """解析视频页面：标题/时长/清晰度/字幕；合集返回集数与每集标题（限选一集下）。"""
+    if not VIDEO_COMPONENTS.ready():
+        VIDEO_COMPONENTS.ensure_async()
+        raise ComponentMissing("首次使用视频功能，正在下载 yt-dlp + ffmpeg 组件（约 140 MB，校验后运行），下完自动继续解析。")
+    ytdlp, _ffmpeg = VIDEO_COMPONENTS.paths()
+    info = _ytdlp_json(ytdlp, url, ["--flat-playlist"])
+    entries = info.get("entries") or []
+    if info.get("_type") == "playlist" or len(entries) > 1:
+        eps = [{"index": i + 1, "title": e.get("title") or f"第 {i + 1} 集",
+                "duration": e.get("duration")} for i, e in enumerate(entries[:200])]
+        return {"is_playlist": True, "title": info.get("title") or "合集/播放列表",
+                "count": len(entries), "episodes": eps, "duration": None,
+                "qualities": [], "subtitles": []}
+    if entries:
+        info = _ytdlp_json(ytdlp, url, ["--no-playlist"])
+    elif not info.get("formats"):
+        info = _ytdlp_json(ytdlp, url, ["--no-playlist"])
+    formats = info.get("formats") or []
+    best_audio = 0
+    for f in formats:
+        if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none"):
+            best_audio = max(best_audio, f.get("filesize") or f.get("filesize_approx") or 0)
+    by_height = {}
+    for f in formats:
+        h = f.get("height")
+        if h and f.get("vcodec") not in (None, "none"):
+            size = (f.get("filesize") or f.get("filesize_approx") or 0)
+            if f.get("acodec") in (None, "none"):
+                size += best_audio
+            by_height[int(h)] = max(by_height.get(int(h), 0), size)
+    qualities = [{"height": h, "label": f"{h}p", "size": by_height[h]}
+                 for h in sorted(by_height, reverse=True)]
+    subs = sorted(set(list((info.get("subtitles") or {}).keys()) +
+                      list((info.get("automatic_captions") or {}).keys())))
+    return {"is_playlist": False, "title": info.get("title") or "未命名视频",
+            "uploader": info.get("uploader") or "", "duration": info.get("duration"),
+            "qualities": qualities, "subtitles": subs[:40],
+            "extractor": info.get("extractor_key") or ""}
+
+def build_ytdlp_args(t, ytdlp, ffmpeg, workdir):
+    """组装 yt-dlp 命令（纯函数，可测）。暂停靠杀进程保留 .part，继续同参数续传。"""
+    audio_only = bool(t.get("video_audio_only"))
+    height = int(t.get("video_height") or 0)
+    args = [ytdlp, "--no-warnings", "--newline", "--no-progress",
+            "--progress-template",
+            "download:XBDPROG %(progress.downloaded_bytes)s %(progress.total_bytes)s "
+            "%(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s",
+            "--continue", "--no-overwrites", "--windows-filenames",
+            "--ffmpeg-location", os.path.dirname(os.path.abspath(ffmpeg)) or ".",
+            "--socket-timeout", "30", "--retries", "3", "--fragment-retries", "3",
+            "-o", os.path.join(workdir, "%(title).150s.%(ext)s")]
+    if t.get("playlist_index"):
+        args += ["--playlist-items", str(int(t["playlist_index"]))]
+    else:
+        args += ["--no-playlist"]
+    limit = int(t.get("speed_limit_kbps") or STORE.settings.get("speed_limit_kbps", 0) or 0)
+    if limit:
+        args += ["--limit-rate", f"{limit}K"]
+    if audio_only:
+        args += ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0"]
+    else:
+        if height:
+            sel = (f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/bv*[height<={height}]+ba/"
+                   f"b[height<={height}]/b")
+        else:
+            sel = "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b"
+        args += ["-f", sel, "--merge-output-format", "mp4"]
+        if t.get("video_subs"):
+            args += ["--write-subs", "--write-auto-subs",
+                     "--sub-langs", "zh.*,en.*", "--convert-subs", "srt", "--embed-subs"]
+    args.append(t["url"])
+    return args
+
 # ---------- 任务创建 ----------
 def new_task(url, opts=None):
     opts = opts or {}
     kind, label = classify_url(url)
+    if opts.get("force_video") and kind == "http":
+        kind = "video"
     if kind == "unknown":
         raise ValueError(f"不认识这个链接：{url[:80]}（支持 http/https 直链、magnet 磁力、ed2k、.m3u8）")
     if kind == "torrent_url":
@@ -1111,6 +1530,8 @@ def new_task(url, opts=None):
         if kind == "magnet":
             m = re.search(r"[?&]dn=([^&]+)", url)
             name = sanitize_filename(urllib.parse.unquote(m.group(1))) if m else "磁力任务（等待元数据）"
+        elif kind == "video":
+            name = sanitize_filename(opts.get("title") or opts.get("page_title") or "视频任务（等待解析）")
         elif kind == "ed2k":
             m = re.match(r"ed2k://\|file\|([^|]+)\|(\d+)\|", url, re.I)
             name = sanitize_filename(urllib.parse.unquote(m.group(1))) if m else "ED2K 任务"
@@ -1118,7 +1539,9 @@ def new_task(url, opts=None):
             name = sanitize_filename(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1], "等待解析…")
     t = {
         "id": uuid.uuid4().hex[:12], "url": url, "kind": kind, "name": name,
-        "name_from_url": not opts.get("name"), "category": category_of(name) if kind not in ("magnet", "ed2k") else "种子",
+        "name_from_url": not opts.get("name"),
+        "category": ("音频" if opts.get("video_audio_only") else "视频") if kind == "video"
+                    else (category_of(name) if kind not in ("magnet", "ed2k") else "种子"),
         "status": "queued", "size": 0, "done": 0, "speed": 0, "upload_speed": 0,
         "threads": int(opts.get("threads") or STORE.settings.get("threads", 8)),
         "retries": 0, "path": "", "dir": opts.get("dir", ""), "created": now(), "finished": None,
@@ -1129,11 +1552,16 @@ def new_task(url, opts=None):
         "variant_index": opts.get("variant_index"),
         "selected_files": opts.get("selected_files"), "aria_gid": "", "connections": 0, "num_seeders": 0, "tracker_count": 0, "torrent_b64": opts.get("torrent_b64", ""), "pause_requested": False, "delete_requested": False, "deleted_at": None,
         "source": opts.get("source", ""), "page_title": opts.get("page_title", ""),
+        "video_height": int(opts.get("video_height") or 0),
+        "video_audio_only": bool(opts.get("video_audio_only")),
+        "video_subs": bool(opts.get("video_subs")),
+        "playlist_index": int(opts.get("playlist_index") or 0),
+        "comp_label": "", "comp_percent": 0,
     }
     if kind == "netdisk_share":
         t["status"] = "error"
         t["error"] = f"这是{label}的分享页，不是直链。请生成直链后粘贴，或用网盘官方客户端下载；不破解会员/提取码。"
-    task_log(t, f"新建任务（{ {'http':'直链','magnet':'磁力','m3u8':'网页视频流','mpd':'DASH流','torrent':'种子','ed2k':'ED2K','netdisk_share':'网盘分享'}.get(kind, kind)}）" + (f"，来源：{opts['source']}" if opts.get("source") else ""))
+    task_log(t, f"新建任务（{ {'http':'直链','magnet':'磁力','m3u8':'网页视频流','mpd':'DASH流','torrent':'种子','ed2k':'ED2K','video':'视频页面','netdisk_share':'网盘分享'}.get(kind, kind)}）" + (f"，来源：{opts['source']}" if opts.get("source") else ""))
     if label and kind == "http":
         task_log(t, f"识别为{label}的直链，按直链下载；直链过期会提示重新获取，已下部分不丢")
     with STORE.lock:
@@ -1227,6 +1655,7 @@ def state_payload():
     except Exception:
         free = 0
     return {"tasks": tasks, "counts": counts, "settings": STORE.settings,
+            "video_components": VIDEO_COMPONENTS.status(),
             "total_speed": total_speed, "downloading": downloading, "queued": queued,
             "disk_free": free, "version": VERSION, "token_hint": TOKEN[:4] + "…"}
 
@@ -1333,7 +1762,9 @@ class Handler(BaseHTTPRequestHandler):
             created, errors = [], []
             for u in urls[:200]:
                 try:
-                    opts = {k: body.get(k) for k in ("dir", "threads", "hash", "speed_limit_kbps", "variant_index", "name", "source", "page_title") if body.get(k)}
+                    opts = {k: body.get(k) for k in ("dir", "threads", "hash", "speed_limit_kbps", "variant_index", "name", "source", "page_title", "title", "video_height", "video_audio_only", "video_subs", "playlist_index", "force_video") if body.get(k)}
+                    if not opts.get("page_title") and body.get("pageTitle"):
+                        opts["page_title"] = body["pageTitle"]
                     if body.get("referer"):
                         opts["headers"] = {"Referer": body["referer"]}
                     t = new_task(u.strip(), opts)
@@ -1355,6 +1786,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"created": [public_task(t)]})
         elif path == "/api/task/action":
             self.task_action(body)
+        elif path == "/api/video/resolve":
+            url = (body.get("url") or "").strip()
+            if not url:
+                raise ValueError("先粘贴视频页面链接")
+            try:
+                self._send(200, {"ok": True, "info": resolve_video(url)})
+            except ComponentMissing as e:
+                self._send(200, {"ok": False, "need_components": True, "error": str(e),
+                                 "components": VIDEO_COMPONENTS.status()})
+        elif path == "/api/video/components":
+            self._send(200, {"ok": True, "components": VIDEO_COMPONENTS.status()})
         elif path == "/api/bt/selfcheck":
             self._send(200, bt_selfcheck())
         elif path == "/api/settings":
@@ -1399,6 +1841,7 @@ class Handler(BaseHTTPRequestHandler):
                     ev = ENGINE.running.get(tid)
                 if ev:
                     ev.set()
+                ENGINE.kill_proc(tid)  # 视频任务：停 yt-dlp 进程，分片保留续传
                 if t["status"] in ("queued", "downloading", "waiting", "paused"):
                     # 先落暂停状态再停 aria2：aria2.pause 联系 tracker 会卡，
                     # 旧版等它返回才改状态，界面长时间显示下载中像没反应（v1.2.1）
@@ -1434,6 +1877,7 @@ class Handler(BaseHTTPRequestHandler):
                     ev = ENGINE.running.get(tid)
                 if ev:
                     ev.set()
+                ENGINE.kill_proc(tid)  # 视频任务：删除即停进程，不再读数
                 if t.get("aria_gid"):
                     try:
                         aria_remove(t["aria_gid"]); t["aria_gid"] = ""

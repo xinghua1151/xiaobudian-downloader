@@ -358,6 +358,45 @@ class Aria2:
         self.secret = uuid.uuid4().hex
         self.lock = threading.Lock()
         self.bt_port = None
+        self.adopted = False  # 复用了上次启动留下的 aria2 会话（本进程不是父进程）
+
+    def _session_path(self):
+        return os.path.join(DATA_DIR, "aria2-session.json")
+
+    def _save_session(self):
+        try:
+            p = self._session_path()
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"port": self.port, "secret": self.secret,
+                           "pid": self.proc.pid if self.proc else None}, f)
+            try: os.chmod(p, 0o600)
+            except Exception: pass
+        except Exception:
+            pass
+
+    def _clear_session(self):
+        try: os.remove(self._session_path())
+        except Exception: pass
+
+    def _try_reuse_session(self):
+        """应用重启后复用上次的 aria2 会话，避免旧进程成孤儿、新启动再拉一个成双会话
+        （双会话会抢 BT 监听端口与 DHT 路由表）。会话文件在数据目录，含 RPC 密钥不外发。"""
+        try:
+            with open(self._session_path(), encoding="utf-8") as f:
+                s = json.load(f)
+            port, secret = int(s["port"]), str(s["secret"])
+        except Exception:
+            return False
+        old_port, old_secret = self.port, self.secret
+        self.port, self.secret = port, secret
+        try:
+            self.call("aria2.getVersion")
+        except Exception:
+            self.port, self.secret = old_port, old_secret
+            self._clear_session()
+            return False
+        self.adopted = True
+        return True
 
     def exe_path(self):
         if not IS_WIN:
@@ -371,6 +410,15 @@ class Aria2:
     def ensure(self):
         with self.lock:
             if self.proc and self.proc.poll() is None:
+                return True
+            if self.adopted:
+                try:
+                    self.call("aria2.getVersion")
+                    return True
+                except Exception:
+                    self.adopted = False
+                    self._clear_session()
+            if self._try_reuse_session():
                 return True
             exe = self.exe_path()
             if not exe:
@@ -404,9 +452,14 @@ class Aria2:
             for _ in range(50):
                 try:
                     self.call("aria2.getVersion")
+                    self._save_session()
                     return True
                 except Exception:
                     time.sleep(0.1)
+            # 没起来就杀掉，避免留孤儿进程与下次启动成双会话
+            try: self.proc.kill()
+            except Exception: pass
+            self.proc = None
             return False
 
     def call(self, method, params=None):
@@ -437,10 +490,12 @@ class Aria2:
 
     def stop(self):
         try:
-            if self.proc and self.proc.poll() is None:
+            if (self.proc and self.proc.poll() is None) or self.adopted:
                 self.call("aria2.shutdown")
         except Exception:
             pass
+        self.adopted = False
+        self._clear_session()
 
 ARIA = Aria2()
 
@@ -798,7 +853,7 @@ class Engine:
                         if pause_ev.is_set() or t.get("pause_requested") or task_deleted(t):
                             raise InterruptedError()  # 这块不落盘，续传时按 part 大小重拉
                         LIMITER.throttle(len(chunk), t.get("speed_limit_kbps") or STORE.settings.get("speed_limit_kbps", 0))
-                        f.write(chunk)
+                        f.write(chunk); f.flush()
                 resp.close()
                 if os.path.getsize(part) != want:
                     raise RuntimeError(f"分段 {idx + 1} 数据不完整")
@@ -811,6 +866,8 @@ class Engine:
                 while not done_flag.is_set():
                     if task_deleted(t):
                         freeze_deleted(t); break
+                    if t.get("pause_requested"):
+                        t["speed"] = 0; time.sleep(0.4); continue
                     total = 0
                     for i in range(threads):
                         p = os.path.join(part_dir, f"seg{i}.part")
@@ -840,8 +897,6 @@ class Engine:
             finally:
                 done_flag.set()
             if "paused" in errors:
-                t["done"] = sum(os.path.getsize(os.path.join(part_dir, f"seg{i}.part")) for i in range(threads)
-                                if os.path.exists(os.path.join(part_dir, f"seg{i}.part")))
                 raise InterruptedError()
             if errors:
                 raise RuntimeError(errors[0])
@@ -888,9 +943,10 @@ class Engine:
                         t["done"] = done_bytes
                         raise InterruptedError()  # 这块不落盘，续传时按 part 大小重拉
                     LIMITER.throttle(len(chunk), t.get("speed_limit_kbps") or STORE.settings.get("speed_limit_kbps", 0))
-                    f.write(chunk)
+                    f.write(chunk); f.flush()
                     done_bytes += len(chunk)
-                    t["done"] = done_bytes
+                    if not t.get("pause_requested"):
+                        t["done"] = done_bytes
                     t["seg_frac"] = [min(1.0, done_bytes / size) if size else 0.0]
                     dt = now() - last_t
                     if dt >= 0.8:

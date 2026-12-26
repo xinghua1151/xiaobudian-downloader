@@ -95,6 +95,38 @@ r = app.bt_selfcheck()
 check("自检返回结构", isinstance(r.get("items"), list) and len(r["items"]) >= 4 and "summary" in r)
 check("自检含tracker项", any("tracker" in i["name"] for i in r["items"]))
 
+
+# 启动复用单个 aria2 会话：上次会话还活着时不新拉进程（防双会话抢端口/DHT）
+import json as _json, threading as _th
+from http.server import BaseHTTPRequestHandler as _H, ThreadingHTTPServer as _Srv
+class _Rpc(_H):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        body = _json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        out = _json.dumps({"jsonrpc": "2.0", "id": "x", "result": {"version": "3.1.5"}}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+_srv = _Srv(("127.0.0.1", 0), _Rpc); _th.Thread(target=_srv.serve_forever, daemon=True).start()
+_sess = os.path.join(app.DATA_DIR, "aria2-session.json")
+with open(_sess, "w", encoding="utf-8") as f:
+    _json.dump({"port": _srv.server_address[1], "secret": "s3cret", "pid": 12345}, f)
+_spawned = []
+_real_popen = app.subprocess.Popen
+app.subprocess.Popen = lambda *a, **k: _spawned.append(a) or (_ for _ in ()).throw(AssertionError("不应新拉 aria2"))
+try:
+    _a = app.Aria2()
+    check("启动复用已有aria2会话", _a.ensure() is True and _a.adopted and _a.port == _srv.server_address[1])
+    check("复用时不新拉进程(单会话)", _spawned == [])
+    check("再次ensure仍单会话", _a.ensure() is True and _spawned == [])
+finally:
+    app.subprocess.Popen = _real_popen
+# 死会话：清掉会话文件，不误复用
+with open(_sess, "w", encoding="utf-8") as f:
+    _json.dump({"port": 1, "secret": "x", "pid": 1}, f)
+_a2 = app.Aria2()
+check("死会话不复用且清文件", _a2._try_reuse_session() is False and not os.path.exists(_sess))
+_srv.shutdown()
+
 # UI 静态
 ui = open(os.path.join(ROOT, "src", "ui.html"), encoding="utf-8").read()
 for needle in ("BT 连接自检", "setBtPort", "btSelfcheck", "做种", "1.4.0"):

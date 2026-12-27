@@ -56,3 +56,11 @@ bash build.sh   # 产物 dist/xiaobudian-downloader-windows.zip（安装版+绿�
 
 请只下载你有权获取的内容；做种会占用上行带宽并向其他节点暴露你的 IP。
 - yt-dlp 2026.12.12（Unlicense）与 ffmpeg 9.1 essentials 构建（GPLv3，gyan.dev）为首次使用视频功能时下载的外部组件，来源与 SHA-256 见使用说明。
+
+## 支持作者
+
+本工具免费开源、无广告、不锁功能。如果帮到了你，欢迎在爱发电请作者喝杯奶茶，支持持续更新：
+
+👉 [爱发电打赏](https://afdian.com/a/xinghua1151)
+
+打赏完全自愿，不打赏一样全功能使用。
